@@ -4,6 +4,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "helpers/analysis.hh"
@@ -319,6 +320,24 @@ TEST_CASE("What was read from a field ends with the memory it owns (#1816)") {
     CHECK(with("let s = self.items; self.items = self.more; self.more = &.{}; self.a.free(s); "
                "return self.items[0];")
               .empty());
+}
+
+TEST_CASE("What a spread argument releases is gone, as when it is written out") {
+    constexpr std::string_view FREE{
+        "const release_fn = fn(a: Alloc, @[releases] m: []mut u8, n: i32): void "
+        "{ _ = n; a.free(m); };\n"
+        "pub const go = fn(a: Alloc): Result(void) { let mem = a.alloc(4)?; let copy = mem; "
+        "let release = fn(@[releases] m: []mut u8, n: i32): void |a| { _ = n; a.free(m); }; "};
+    const auto call{GENERATE(as<std::string_view>{},
+                             "release(mem, 0);",
+                             "let args = .{ mem, 0i32 }; release(args...);",
+                             "let args = .{ 0i32 }; release(mem, args...);",
+                             "let args = .{ mem, 0i32 }; release_fn(a, args...);",
+                             "let args = .{ a, mem, 0i32 }; release_fn(args...);")};
+    CAPTURE(call);
+    CHECK(raised(fmt::format("{}{} see(copy); return .ok; }};", FREE, call)) ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised(fmt::format("{}see(copy); {} return .ok; }};", FREE, call)).empty());
 }
 
 } // namespace ghoti::tests

@@ -1,0 +1,53 @@
+import std;
+
+const Shape = interface {
+    pub const area = fn(&self): i32;
+    pub const grow = fn(&mut self, by: i32 = 1): void;
+};
+
+const Square = struct { side: i32 };
+
+const Line = packed struct { len: u7, dashed: bool };
+
+impl Shape for Square {
+    pub const area = fn(&self): i32 {
+        return self.side * self.side;
+    };
+
+    pub const grow = fn(&mut self, by: i32): void {
+        self.side += by;
+    };
+}
+
+impl Shape for Line {
+    pub const area = fn(&self): i32 {
+        return self.len;
+    };
+
+    pub const grow = fn(&mut self, by: i32): void {
+        self.len +|= @intCast(by);
+    };
+}
+
+const grown = fn(s: &mut dyn Shape): i32 {
+    s.grow();
+    s.grow(2);
+    return s.area();
+};
+
+const call = fn(f: &dyn Fn(x: i32): i32): i32 {
+    return f(1);
+};
+
+pub const main = fn(): i32 {
+    let mut q: Square = .{ .side = 2 };
+    let mut l: Line = .{ .len = 5, .dashed = true };
+    let mut owned: std.Box(dyn Shape) = .new(std.heap.page_allocator, q)!;
+    owned.get().grow(1);
+    let k = 4i32;
+    let add = fn(x: i32): i32 |k| {
+        return x + k;
+    };
+
+    return grown(&mut q) + grown(&mut l) + owned.get().area() + call(&add);
+};

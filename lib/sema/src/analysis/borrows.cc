@@ -688,10 +688,13 @@ auto settle_crossings(compilation& c) -> void {
     }};
     for (bool grew{true}; grew;) {
         grew = false;
-        for (const auto& call : calls) {
+        for (auto& call : calls) {
             const auto found{c.borrows_of(*call.called)};
-            if (!found) { continue; }
-            const auto crossings{found->crossings};
+            if (!found || call.seen >= found->crossings.size()) { continue; }
+            const std::vector<body_borrows::crossing> crossings{
+                found->crossings.begin() + static_cast<isize>(call.seen), found->crossings.end()};
+            // A caller still being read takes them once it is done
+            if (!call.caller || c.borrows_of(*call.caller)) { call.seen += crossings.size(); }
             for (const auto& [read, changed] : crossings) {
                 const auto theirs{places(call, changed)};
                 for (const auto& x : places(call, read)) {
@@ -751,7 +754,12 @@ class borrow_check {
             note_lent();
         }
         own_borrows_.apart = apart_.has_value();
-        if (a_.fn_) { a_.comp_.set_borrows(*a_.fn_, std::move(own_borrows_)); }
+        if (a_.fn_) {
+            a_.comp_.set_borrows(*a_.fn_, std::move(own_borrows_));
+            for (auto& call : a_.comp_.crossing_calls()) {
+                if (call.called.get() == a_.fn_.get()) { call.seen = 0; }
+            }
+        }
         if (!apart_) { settle_crossings(a_.comp_); }
     }
 
@@ -5166,6 +5174,44 @@ class borrow_check {
         return {.loans = std::move(loans), .at = p};
     }
 
+    // Each value of the tuple or pack `r`, as an argument of the call at `call` that spreads it
+    [[nodiscard]] auto spread_out(inst_id call, ref r)
+        -> std::vector<std::pair<gsl::not_null<const types::type*>, argument>> {
+        std::vector<std::pair<gsl::not_null<const types::type*>, argument>> out;
+        auto       whole{use_value(call, r)};
+        const auto type{type_of(r)};
+        const auto tuple{type ? types::tuple_of(*type) : stdx::none};
+        const auto from{place_of(r)};
+        usize      first{0};
+        for (usize i{0}; tuple && i < tuple->fields.size(); ++i) {
+            const auto& field{*tuple->fields[i]};
+            const auto  count{slot_count(field)};
+            auto        at{from ? field_of(*from, tuple->field_names[i]) : stdx::none};
+            slot_loans  loans(count);
+            if (at) {
+                loans = loans_at(*at);
+            } else {
+                for (usize s{0}; s < count && first + s < whole.size(); ++s) {
+                    loans[s] = whole[first + s];
+                }
+            }
+            first += count;
+            // The call may use what it is given a reference or a slice of
+            const auto kind{field.get_kind()};
+            if (at && kind == types::type_kind::REFERENCE) {
+                auto reached{*at};
+                deref(reached);
+                touch(call, reached, !field.is_constant());
+            } else if (at && kind == types::type_kind::SLICE) {
+                if (const auto element{element_of(*at)}) {
+                    touch(call, *element, !field.is_constant());
+                }
+            }
+            out.emplace_back(&field, argument{.loans = std::move(loans), .at = std::move(at)});
+        }
+        return out;
+    }
+
     // How many parameters `fn` has before its pack, its receiver among them
     [[nodiscard]] static auto fixed_params(const instance& fn) -> usize {
         const auto count{counted_arguments(*fn.owner->uir, fn.func)};
@@ -5361,6 +5407,8 @@ class borrow_check {
         ref              callee;
         std::vector<ref> args;
         bool             packed{false};
+        // Which of `args` are spread, where any is
+        std::vector<bool> spread{};
     };
 
     // Where the function called at `inst` is, which may be in a field of `callee`
@@ -5467,7 +5515,12 @@ class borrow_check {
         if (method) { rec.skip_str().skip_u32(); }
         rec.skip_ref();
         std::ranges::copy(rec.refs_field(), std::back_inserter(out.args));
-        out.packed = std::ranges::any_of(rec.words_field(), [](u32 bits) { return bits != 0; });
+        const auto mask{rec.words_field()};
+        out.packed = std::ranges::any_of(mask, [](u32 bits) { return bits != 0; });
+        out.spread.resize(out.args.size());
+        for (usize i{0}; out.packed && i < out.args.size(); ++i) {
+            out.spread[i] = (mask[i / 32] & (1U << (i % 32))) != 0;
+        }
         return out;
     }
 
@@ -5503,7 +5556,8 @@ class borrow_check {
 
     auto make_call(inst_id inst, bool method) -> void {
         outcomes_ = {};
-        auto [callee, written, packed]{call_parts(inst, method)};
+        auto [callee, written, packed, spread]{call_parts(inst, method)};
+        spread.resize(written.size());
         // An argument left out has a place among the parameters, and nothing to borrow
         const auto left{a_.left_out_.find(inst)};
         const auto [omitted,
@@ -5512,6 +5566,7 @@ class borrow_check {
             written.insert(written.begin() + static_cast<isize>(place),
                            omitted,
                            to_ref(well_known::type_type));
+            spread.insert(spread.begin() + static_cast<isize>(place), omitted, false);
         }};
 
         const auto target{a_.callees_.find(inst)};
@@ -5567,7 +5622,23 @@ class borrow_check {
             use(inst, loans_of(callee));
         }
         usize position{listed ? 1UZ : 0UZ};
+        // What a tuple or a pack is spread into are arguments that nothing written names
+        std::vector<ref> named(written.begin(), written.begin() + static_cast<isize>(position));
+        std::vector<std::pair<gsl::not_null<const types::type*>, slot_loans>> parts;
+        packed = packed && listed && spread.front();
         for (const auto arg : gsl::span{written}.subspan(position)) {
+            if (!packed && spread[position]) {
+                const auto place{position++};
+                const bool counted{place >= before + (listed ? 1UZ : 0UZ)};
+                for (auto& [type, given] : spread_out(inst, arg)) {
+                    given.written = a_.arg_src(a_.src_of(inst), counted ? place - omitted : place);
+                    parts.emplace_back(type, given.loans);
+                    args.emplace_back(std::move(given));
+                    named.emplace_back(to_ref(well_known::type_type));
+                }
+                continue;
+            }
+            named.emplace_back(arg);
             const bool lent{a_.borrowed_args_.contains(analyzer::borrowed_key(inst, arg))};
             const auto index{args.size()};
             const bool reads{sig && index < sig->params.size() &&
@@ -5595,9 +5666,11 @@ class borrow_check {
             touch_captured(inst, *run.type, run.loans);
             run_closure(inst, *run.type, run.loans, false);
         }
+        written = std::move(named);
         for (const auto arg : written) {
             if (const auto type{type_of(arg)}) { run_closure(inst, *type, loans_of(arg), true); }
         }
+        for (const auto& [type, loans] : parts) { run_closure(inst, *type, loans, true); }
         if (called) { end_reached_globals(inst, *called); }
         // The receiver isn't among what is written
         const usize skipped{has_receiver && !listed ? 1UZ : 0UZ};

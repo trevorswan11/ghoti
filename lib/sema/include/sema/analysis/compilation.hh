@@ -635,6 +635,10 @@ class compilation {
     [[nodiscard]] auto limits() noexcept -> eval_limits& { return limits_; }
     // How many `comptime` defaults are being evaluated, each for a call of the one before
     [[nodiscard]] auto default_depth() noexcept -> usize& { return default_depth_; }
+    // How many generic calls are reading their parameters' types, each for one of the one before
+    [[nodiscard]] auto binding_depth() noexcept -> usize& { return binding_depth_; }
+    // Whether that went too deep, until the first of them is done
+    [[nodiscard]] auto binding_overflowed() noexcept -> bool& { return binding_overflowed_; }
     // How much of the last `@compileError` is the name of the function it is in
     [[nodiscard]] auto compile_error_prefix() noexcept -> usize& { return compile_error_prefix_; }
 
@@ -966,6 +970,13 @@ class compilation {
         gsl::not_null<const generator_info*> generator;
     };
 
+    // What an impl names that no type it is matched against changes, read once
+    struct impl_names {
+        // The only type that an impl with no parameters is for
+        stdx::option<types::type&> target{};
+        stdx::option<types::type&> interface{};
+    };
+
   private:
     auto begin_probe() -> void;
     // Puts back what the innermost probe changed, and ends it
@@ -1071,12 +1082,6 @@ class compilation {
     // Impls matched to a target, which hold there only once `impl_instances_` says so
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_matches_;
-    // What an impl names that no type it is matched against changes, read once
-    struct impl_names {
-        // The only type that an impl with no parameters is for
-        stdx::option<types::type&> target{};
-        stdx::option<types::type&> interface{};
-    };
     ankerl::unordered_dense::map<gsl::not_null<const impl_entry*>, impl_names> impl_names_;
     // A type's impls as last matched in full
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<matched_impls*>>
@@ -1280,6 +1285,8 @@ class compilation {
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
     usize                                                          default_depth_{0};
+    usize                                                          binding_depth_{0};
+    bool                                                           binding_overflowed_{false};
     usize                                                          compile_error_prefix_{0};
     bool                                                           unreadable_{false};
     std::vector<gsl::not_null<const instance*>>                    bodies_;

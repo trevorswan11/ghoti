@@ -57,6 +57,18 @@ constexpr std::array EXPRESSION_WRAPPERS{
     "blk: { break :blk $; }",
     "match ($) { else => $ }",
     "fn() { return $; }",
+    "move $",
+    "$.clone()",
+    "$.await",
+    "$.into()",
+    "$[..]",
+    "$..$",
+    "if comptime (true) $ else $",
+    "(if comptime (false) $ else $)",
+    "(fn(x: auto): auto { return x; })($)",
+    "(fn(xs: auto...): auto { return xs[0]; })($, $)",
+    "builtin.Option(@TypeOf($)).some($)",
+    "(comptime blk: { let x = $; break :blk x; })",
     "fn<'a>(x: &'a i32): &'a i32 { _ = $; return x; }",
 };
 
@@ -76,6 +88,12 @@ constexpr std::array STATEMENT_WRAPPERS{
     "if (true) { $ }",
     "loop { $ break; }",
     "while (false) { $ }",
+    "if comptime (true) { $ }",
+    "for (0..2) |_| { $ }",
+    "unroll for (0..2) |_| { $ }",
+    "match (0) { 0 => { $ }, else => { $ } }",
+    "let again = fn(): void { $ }; again();",
+    "let again = gen fn(): i32 { $ yield 1; }; for (again()) |_| { $ }",
     "$ $",
 };
 

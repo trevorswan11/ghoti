@@ -1,0 +1,62 @@
+import std;
+
+const Down = struct { n: i32 };
+
+impl std.Iterator for Down {
+    const Item = i32;
+    pub const next = fn(&mut self): std.Option(i32) {
+        if (self.n == 0) {
+            return .none;
+        }
+        self.n -= 1;
+        return .some(self.n);
+    };
+}
+
+const evens = gen fn(to: i32): i32 {
+    for (0..to) |i| {
+        if (i % 2 == 0) {
+            yield i;
+        }
+    }
+};
+
+const odd = fn(x: &i32): bool {
+    return *x % 2 == 1;
+};
+
+const listed = fn(comptime n: i32): usize {
+    let mut list: std.ArrayList(i32) = .new(std.heap.comptime_allocator);
+    for (0..n) |i| {
+        list.push(i)!;
+    }
+    return list.items.len;
+};
+
+const known = listed(4);
+
+pub const main = fn(): i32 {
+    let down: Down = .{ .n = 5 };
+    let xs = [_]i32{ 3, 1, 2 };
+    let mut sum = down.filter(odd).map(fn(x: i32): i32 {
+        return x * 2;
+    }).sum();
+    for (xs[..].iter().zip(evens(6))) |pair| {
+        let .{ |x|, |y| } = pair;
+        sum += *x * y;
+    }
+    outer: for (0..3, xs) |i, x| {
+        for (0..=x) |j| {
+            if (j == i) {
+                continue :outer;
+            }
+            sum += 1;
+        }
+    }
+    let mut it = xs[..].iter().copied().peekable();
+    while (it.peek()) |p| {
+        sum += *p;
+        _ = it.next();
+    }
+    return sum + @as(i32, @intCast(known));
+};

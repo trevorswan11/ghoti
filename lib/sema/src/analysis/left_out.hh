@@ -8,6 +8,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "arguments.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/instance.hh"
@@ -109,6 +110,10 @@ class left_out {
   public:
     explicit left_out(compilation& c) noexcept : c_{c} {}
 
+    // The method that `g` meets, when it is written in an impl
+    [[nodiscard]] auto promised(const generic_fn& g) const -> stdx::option<promised_method>;
+    // The leading parameters of `g`, counting the defaults of the method it meets as its own
+    [[nodiscard]] auto leading(const generic_fn& g) const -> leading_params;
     // What `g` returns for parameters that stand for any type or value, worked out once
     [[nodiscard]] auto shape_of(generic_fn& g) -> const result_shape&;
     // What a result unwrapped so many times to be a `wanted` says of each parameter of `shape`

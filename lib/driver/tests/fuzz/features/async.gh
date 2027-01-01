@@ -1,0 +1,22 @@
+import std;
+
+const Loop = std.async.Loop;
+
+const later = async fn(ev: &mut Loop, ms: u64): u64 {
+    std.async.sleep(ev, std.time.Duration.from_millis(ms)).await;
+    return ms;
+};
+
+const both = async fn(ev: &mut Loop): u64 {
+    let a = later(ev, 2).await;
+    let work = async fn(own: &mut Loop, n: u64): u64 {
+        return later(own, n).await + n;
+    };
+
+    return a + work(ev, 3).await;
+};
+
+pub const main = fn(): i32 {
+    let mut ev = Loop.init_virtual(std.heap.page_allocator);
+    return @intCast(ev.run(both(&mut ev)).unwrap());
+};

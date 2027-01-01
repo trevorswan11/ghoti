@@ -1,0 +1,69 @@
+import std;
+
+const Sized = interface {
+    const Unit: type;
+
+    pub const size = fn(&self, comptime T: type = Unit): usize;
+    pub const twice = fn(&self): usize {
+        return self.size() * 2;
+    };
+};
+
+const Box = fn(comptime T: type, comptime n: usize = 2): type {
+    return struct {
+        d: [n]T,
+
+        pub const map = fn(&self, comptime U: type = i64, f: impl Fn(x: T): U): [n]U {
+            let mut out: [n]U = undefined;
+            for (self.d, &mut out) |x, &mut o| {
+                o = f(x);
+            }
+            return out;
+        };
+    };
+};
+
+impl(T: type, n: usize) Sized for Box(T, n) where T: std.Copy {
+    const Unit = T;
+    pub const size = fn(&self, comptime U: type): usize {
+        return self.d.len * @sizeOf(U);
+    };
+}
+
+const made = fn(comptime n: auto = 2uz, comptime T: type = u8): Box(T, n) {
+    return .{ .d = undefined };
+};
+
+const total = fn(xs: auto...): i32 {
+    let mut sum = 0i32;
+    unroll for (xs) |x| {
+        sum += @as(i32, @intCast(x));
+    }
+    return sum;
+};
+
+const spread = fn(f: auto, args: auto...): i32 {
+    return f(args...);
+};
+
+const sum_of = fn(xs: impl Sized): usize where (@sizeOf(@TypeOf(xs)) > 0) {
+    return xs.size(u8) + xs.twice();
+};
+
+pub const main = fn(): i32 {
+    let b: Box(i32) = .{ .d = .{ 1, 2 } };
+    let wide = b.map(fn(x: i32): i64 {
+        return x;
+    });
+    let e: Box(u16, 2) = made();
+    let k = 1i32;
+    let plus = fn(a: auto, c: auto): i32 |k| {
+        return a + c + k;
+    };
+
+    let t = .{ 3i32, 4i32 };
+    let g = &plus;
+    _ = &e;
+    return total(1u8, 2i64, wide[1]) + spread(plus, 1i32, 2i32) + g(t...) +
+        @as(i32, @intCast(sum_of(b)));
+};

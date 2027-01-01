@@ -90,7 +90,7 @@ namespace {
     return false;
 }
 
-// Whether every frame `type` holds can be laid out, settling each on demand
+// Whether `type` and every frame it holds can be laid out, settling each on demand
 [[nodiscard]] auto measurable(const types::type&                                type,
                               ankerl::unordered_dense::set<const types::type*>& seen) -> bool {
     if (!seen.insert(&type).second) { return true; }
@@ -112,7 +112,10 @@ namespace {
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         return measurable(arr->underlying, seen);
     }
-    return true;
+    // One whose declaration failed has no fields to measure
+    const auto kind{type.get_kind()};
+    return kind != types::type_kind::STRUCT && kind != types::type_kind::UNION &&
+           (kind != types::type_kind::ENUM || type.get_data().is<types::enum_t>());
 }
 
 // Makes the variant `name` of the union at `address` active, giving where its payload is

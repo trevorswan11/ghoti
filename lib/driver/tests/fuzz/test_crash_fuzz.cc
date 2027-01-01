@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -11,10 +12,13 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/base.h>
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "helpers/fuzz.hh"
@@ -24,7 +28,10 @@
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
+#include "support/tempfile.hh"
 #include "support/test.hh"
+#include "syntax/builtins.hh"
+#include "syntax/keywords.hh"
 
 namespace ghoti::tests {
 
@@ -111,6 +118,80 @@ TEST_CASE("Fuzz raw string extraction") {
     REQUIRE(bodies.size() == 2);
     CHECK(bodies[0] == "one");
     CHECK(bodies[1] == R"x(two ")" still)x");
+}
+
+TEST_CASE("Fuzz string literals are joined and unescaped, and page samples cut out") {
+    const std::string_view cc{"check(\"const a = 1;\\n\"\n      \"const b = \\\"x\\\";\", '\"', "
+                              "R\"(raw \")\", \"c\"); // \"not one\"\n"};
+    CHECK(fuzz::string_literals(cc) ==
+          std::vector<std::string>{"const a = 1;\nconst b = \"x\";", "c"});
+    CHECK(fuzz::code_samples("<code>{ `let a = 1;` }</code> and { `b` }") ==
+          std::vector<std::string_view>{"let a = 1;", "b"});
+}
+
+TEST_CASE("Fuzz string literals keep the bytes their escapes stand for") {
+    CHECK(fuzz::string_literals(R"x(f("'\xF0\x9F\x98\x80'", "\101\t\u00E9\"");)x") ==
+          std::vector<std::string>{"'\xF0\x9F\x98\x80'", "A\t\xC3\xA9\""});
+    CHECK(fuzz::string_literals(R"x(f("\x000041", "\1012");)x") ==
+          std::vector<std::string>{"A", "A2"});
+}
+
+TEST_CASE("Fuzz seeds use every keyword, builtin and attribute") {
+    ankerl::unordered_dense::set<std::string> words, builtins, attributes;
+    for (const auto& program : fuzz::seed_programs(repo_root())) {
+        std::string_view last;
+        for (const auto token : fuzz::tokenize(program.source)) {
+            words.emplace(token);
+            // A name alone, as a local's may be, uses no builtin
+            if (last == "@") { builtins.emplace(fmt::format("@{}", token)); }
+            if (token.starts_with('@')) { builtins.emplace(token); }
+            last = token;
+        }
+        // An attribute's name is one only in a `@[...]`
+        for (usize at{program.source.find("@[")}; at != std::string::npos;
+             at = program.source.find("@[", at + 2)) {
+            const auto end{program.source.find(']', at)};
+            const auto list{stdx::string::substr(program.source, at + 2, end - (at + 2))};
+            for (const auto token : fuzz::tokenize(list)) { attributes.emplace(token); }
+        }
+    }
+    std::vector<std::string_view> unused;
+    for (const auto& [spelling, _] : syntax::ALL_KEYWORDS) {
+        // One of several signs is several tokens
+        const bool named{std::ranges::all_of(spelling, string_utils::is_word)};
+        if (named && !words.contains(std::string{spelling})) { unused.emplace_back(spelling); }
+    }
+    for (const auto& def : syntax::ALL_BUILTINS) {
+        if (!builtins.contains(std::string{def.name})) { unused.emplace_back(def.name); }
+    }
+    constexpr std::array known{
+#define GHOTI_ATTRIBUTE(id, spelling, ...) std::string_view{spelling},
+#include "ghoti/attribute_names.inc"
+#undef GHOTI_ATTRIBUTE
+    };
+    for (const auto name : known) {
+        if (!attributes.contains(std::string{name})) { unused.emplace_back(name); }
+    }
+    INFO("a program in lib/driver/tests/fuzz/features should use: "
+         << fmt::format("{}", fmt::join(unused, ", ")));
+    CHECK(unused.empty());
+}
+
+TEST_CASE("The feature programs the fuzzer starts from are accepted") {
+    const tempdir dir{"fuzz_features"};
+    usize         count{0};
+    for (const auto& file : std::filesystem::directory_iterator{repo_root() / "lib" / "driver" /
+                                                                "tests" / "fuzz" / "features"}) {
+        const auto path{file.path().string()};
+        const auto log{dir.path / "log.txt"};
+        INFO(path);
+        const auto exit_code{
+            spawn_child_logged(mock_argv{ghoti_binary_path().string(), "analyze", path}, log)};
+        INFO(path_utils::read_file(log));
+        CHECK(exit_code == 0U);
+        ++count;
+    }
+    CHECK(count > 0);
 }
 
 TEST_CASE("Fuzz mutations are reproducible from their seed") {

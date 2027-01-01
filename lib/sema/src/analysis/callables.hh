@@ -59,6 +59,11 @@ class callables {
                                     instance&            body,
                                     gsl::span<const ref> args,
                                     const source&        src) -> result<operand>;
+    // The same with arguments already worked out, as those of a pack spread into the call are
+    [[nodiscard]] auto call_closure(const operand&            callee,
+                                    instance&                 body,
+                                    gsl::span<const call_arg> args,
+                                    const source&             src) -> result<operand>;
     // Reports a closure given to a thin `target`, which has nowhere to keep what it captured
     [[nodiscard]] auto
     reject_thin_closure(types::type& given, types::type& target, const source& src) -> result<void>;
@@ -98,6 +103,12 @@ class callables {
         -> result<gsl::not_null<instance*>>;
 
   private:
+    // Calls `body` on the environment `callee` holds, `give` working each of `count` arguments out
+    template <typename Give>
+    [[nodiscard]] auto call_environment(
+        const operand& callee, instance& body, usize count, const source& src, const Give& give)
+        -> result<operand>;
+
     analyzer& a_;
 };
 

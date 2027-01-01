@@ -2,10 +2,15 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "helpers/gir.hh"
+#include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
 
@@ -142,6 +147,42 @@ TEST_CASE("`@shuffle` rejects a mask entry past its operand") {
     )")};
     CHECK(run.codes() == std::vector{error::TYPE_MISMATCH});
     CHECK(run.codes().front() == sema::error::TYPE_MISMATCH);
+}
+
+TEST_CASE("Lanes with no bits take no bitwise operator") {
+    const auto op{GENERATE(as<std::string_view>{},
+                           "_ = v << 1;",
+                           "_ = v >> 1;",
+                           "_ = v & v;",
+                           "_ = v ^ v;",
+                           "let mut w = v; w <<= 1; _ = &w;")};
+    CAPTURE(op);
+    CHECK(helpers::raised(fmt::format("pub const f = fn(v: @Vector(4, f32)): void {{ {} }};\n", op),
+                          sema::error::OPERATOR_TYPE_MISMATCH));
+}
+
+TEST_CASE("A `@splat` too long to write out is filled where it runs") {
+    CHECK(helpers::raised("let mut all: [4294967296]u8 = @splat(0);\n"
+                          "pub const f = fn(): u8 { return all[0]; };\n",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::analyze_accepted("pub const f = fn(): u8 { let all: [4294967296]u8 = @splat(0); "
+                                    "return all[0]; };\n")
+              .warnings()
+              .empty());
+}
+
+TEST_CASE("A long `@splat` filled where it runs still ends in its sentinel") {
+    const auto filled{[](std::string_view type) {
+        auto ctx{helpers::checked_program(
+            fmt::format("let mut space: {} = undefined;\n"
+                        "pub const fill = fn(): void {{ space = @splat(1); }};\n",
+                        type))};
+        return helpers::dump_named_fn(*ctx, "fill");
+    }};
+    // The zero goes one past the last element the loop fills
+    constexpr std::string_view END{" = get_element_ptr u8 %1, 16777217\n    store zero, %8\n"};
+    CHECK(filled("[16777217:0]u8").contains(END));
+    CHECK_FALSE(filled("[16777217]u8").contains("store zero"));
 }
 
 } // namespace ghoti::tests

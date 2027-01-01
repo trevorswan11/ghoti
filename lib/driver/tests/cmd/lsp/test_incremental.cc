@@ -721,6 +721,7 @@ auto std_body_edits(std::string_view tag, fixture files) -> void {
             CHECK(workspace.reported_in(file));
         }
         workspace.edit(file, saved);
+        INFO(workspace.shown_in(file));
         CHECK_FALSE(workspace.reported_in(file));
         workspace.close(file);
     }

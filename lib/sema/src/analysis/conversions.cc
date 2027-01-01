@@ -88,10 +88,15 @@ auto conversions::coerces(types::type& from, types::type& to) -> result<bool> {
 
     // Asked again on the way, as by an impl that converts, it doesn't count on itself
     c_.coercions_.insert_or_assign(key, false);
-    const auto& u{c_.root_unit()};
-    analyzer    at{c_, u};
-    const bool  holds{
-        at.becomes(operand{gir::value{gir::local_id{}, from}}, to, u.uir->src_of(inst_id{0}))};
+    // A file that didn't parse has nothing to ask from
+    stdx::option<const unit&> parsed;
+    for (const auto& u : c_.units()) {
+        if (!parsed && u.uir && u.uir->instruction_count() != 0) { parsed.emplace(u); }
+    }
+    if (!parsed) { return stdx::err{stop::POISON}; }
+    analyzer   at{c_, *parsed};
+    const bool holds{at.becomes(
+        operand{gir::value{gir::local_id{}, from}}, to, parsed->uir->src_of(inst_id{0}))};
     c_.coercions_.insert_or_assign(key, holds);
     return holds;
 }

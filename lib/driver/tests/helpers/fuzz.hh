@@ -31,6 +31,10 @@ constexpr std::string_view RELEASE_SUFFIX{"_rf"};
 
 // Bodies of raw string literals (`R"tag(...)tag"`) in C++ source, in order of appearance
 [[nodiscard]] auto raw_strings(std::string_view cc_source) -> std::vector<std::string_view>;
+// The ordinary string literals in C++ source, those beside one another joined and unescaped
+[[nodiscard]] auto string_literals(std::string_view cc_source) -> std::vector<std::string>;
+// The code between backticks on a page of the docs site
+[[nodiscard]] auto code_samples(std::string_view page) -> std::vector<std::string_view>;
 
 // Seed programs: the compiler and driver tests' raw strings, examples/*.gh and the .gh files of
 // lib/ under `repo_root`

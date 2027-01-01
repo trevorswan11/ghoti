@@ -233,6 +233,11 @@ class analyzer {
     // A parameter or return type, which may ask a runtime parameter's type but not its value
     [[nodiscard]] auto signature_type(gsl::span<const inst_id> body, const source& src)
         -> result<gsl::not_null<types::type*>>;
+    // The default that the interface's method gives the parameter after those that `before` binds
+    [[nodiscard]] auto promised_default(const promised_method&   promised,
+                                        const generic_fn&        g,
+                                        gsl::span<const operand> before,
+                                        const source&            src) -> result<operand>;
     // A `@[naked]` body holds only inline assembly
     [[nodiscard]] auto check_naked_body() -> result<void>;
     // Analyzes the function's parameters and body into its GIR function

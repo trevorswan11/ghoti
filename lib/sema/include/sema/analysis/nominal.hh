@@ -118,9 +118,9 @@ struct impl_entry {
     stdx::option<types::type&> derived_as{};
     // The nested or local type that derives it, where a module-level derive names its target
     stdx::option<types::type&> derived_for{};
-    // `impl !I for T {}`, by which the types it covers never implement its interface
     // Whether it is one of the language's own operators, which only numbers and vectors have
     bool of_numbers{false};
+    // `impl !I for T {}`, by which the types it covers never implement its interface
     bool negative{false};
     // Stands for a blanket impl on a type whose own methods meet the interface, and writes nothing
     bool met_by_type{false};
@@ -236,6 +236,12 @@ struct interface_method {
     gsl::span<const inst_id> attrs{};
     // A method without `pub` is sealed, callable only in its interface's module
     ast::access_level access{ast::access_level::EVERYWHERE};
+};
+
+// The method of an interface that an impl's own function of the same name meets
+struct promised_method {
+    gsl::not_null<nominal*> iface;
+    interface_method        method;
 };
 
 // A function an impl's target declares in its own body, which meets the interface's method

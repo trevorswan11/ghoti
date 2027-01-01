@@ -21,6 +21,7 @@
 #include "calls.hh"
 #include "decls.hh"
 #include "drops.hh"
+#include "dyn.hh"
 #include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -62,7 +63,7 @@ auto left_out::waits(generic_fn&                     g,
     if (!shape.has_pack && given.size() >= total) { return none; }
     const auto& returned{comp::left_out{a_.comp_}.shape_of(g)};
     if (returned.params.empty()) { return none; }
-    const auto listed{leading_of(*g.owner->uir, g.func)};
+    const auto listed{comp::left_out{a_.comp_}.leading(g)};
     if (listed.any_defaulted()) {
         const auto first{listed.written_by(given.size())};
         if (!first || *first == listed.params.size() || returned.given == 0) { return none; }
@@ -132,7 +133,7 @@ auto left_out::fill(generic_fn&            g,
                     std::vector<call_arg>& args,
                     bool                   has_self,
                     const source&          callee_src) -> result<void> {
-    const auto  listed{leading_of(*g.owner->uir, g.func)};
+    const auto  listed{comp::left_out{a_.comp_}.leading(g)};
     const usize self{has_self ? 1UZ : 0UZ};
     // One made for its destination has marked those it doesn't say already
     if (!listed.any_defaulted() || args.size() < self ||
@@ -161,7 +162,7 @@ auto left_out::note(inst_id call, usize count, usize first) -> void {
 auto left_out::too_few(generic_fn& g, usize written, usize lacking, const source& src)
     -> stdx::err<stop> {
     const auto&              m{*g.owner->uir};
-    const auto               listed{leading_of(m, g.func)};
+    const auto               listed{comp::left_out{a_.comp_}.leading(g)};
     std::vector<std::string> names;
     for (const auto param : listed.params) {
         record_reader p{m, m.data_of(param).pl.extra};
@@ -219,7 +220,7 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
     auto        w{a_.waiting_calls_[*cast.waiting]};
     const auto& ctx{a_.comp_.ctx()};
     const auto  unwraps{unwraps_between(cast.inst, w.inst)};
-    const auto  listed{leading_of(*w.g->owner->uir, w.g->func)};
+    const auto  listed{comp::left_out{a_.comp_}.leading(*w.g)};
     const auto  has_default{
         [&](usize i) { return listed.any_defaulted() && listed.defaulted[w.first + i]; }};
     const bool untyped{!target || target->get_kind() == types::type_kind::AUTO ||
@@ -351,7 +352,7 @@ auto left_out::note_settled(inst_id                   call,
     const auto named{dot ? ast::node_id{dot->member} : ast::node_id{written->function}};
 
     const auto& m{*g.owner->uir};
-    const auto  listed{leading_of(m, g.func)};
+    const auto  listed{comp::left_out{a_.comp_}.leading(g)};
     const auto [count, first]{left->second};
     std::vector<sema::index::module_index::settled_parameter> settled;
     record_reader                                             rec{m, m.data_of(g.func).pl.extra};
@@ -449,7 +450,7 @@ auto left_out::explain_landing(generic_fn&               g,
     const auto    params{params_of(m, rec.body_field())};
     const auto    written{static_cast<usize>(
         std::ranges::count_if(args, [](const auto& arg) { return !arg.left_off; }))};
-    const auto    listed{leading_of(m, g.func)};
+    const auto    listed{comp::left_out{a_.comp_}.leading(g)};
     const auto    leading{std::ranges::find(listed.params, params[at])};
     // Only a call that leaves something off may have meant it for a later one
     if (!listed.any_defaulted() || leading == listed.params.end() || written >= params.size()) {
@@ -489,7 +490,7 @@ auto left_out::check_partly_written(generic_fn&               g,
                                     gsl::span<const call_arg> args,
                                     bool                      has_self,
                                     const source&             callee_src) -> result<void> {
-    const auto  listed{leading_of(*g.owner->uir, g.func)};
+    const auto  listed{comp::left_out{a_.comp_}.leading(g)};
     const usize self{has_self ? 1UZ : 0UZ};
     if (listed.params.size() < 2 || args.size() < self) { return {}; }
     const auto written{listed.written_by(args.size() - self)};
@@ -517,7 +518,7 @@ auto left_out::written_out(const waiting_call& w) const -> std::string {
     std::vector<std::string> listed;
     record_reader            rec{m, m.data_of(w.g->func).pl.extra};
     const auto               params{params_of(m, rec.body_field())};
-    const auto               leading{leading_of(m, w.g->func)};
+    const auto               leading{comp::left_out{a_.comp_}.leading(*w.g)};
     // Those after the last that needs one are its defaults
     usize needed{0};
     for (usize i{0}; i < w.leading; ++i) {
@@ -540,7 +541,7 @@ auto left_out::names_left_out(const waiting_call& w) const -> std::string {
     std::vector<std::string> names;
     record_reader            rec{m, m.data_of(w.g->func).pl.extra};
     const auto               params{params_of(m, rec.body_field())};
-    const auto               leading{leading_of(m, w.g->func)};
+    const auto               leading{comp::left_out{a_.comp_}.leading(*w.g)};
     for (usize i{0}; i < w.leading; ++i) {
         const auto place{w.first + i};
         if (place < leading.defaulted.size() && leading.defaulted[place]) { continue; }
@@ -548,6 +549,29 @@ auto left_out::names_left_out(const waiting_call& w) const -> std::string {
         names.emplace_back(fmt::format("`{}`", p.str_field()));
     }
     return fmt::format("{}", fmt::join(names, " and "));
+}
+
+auto comp::left_out::promised(const generic_fn& g) const -> stdx::option<promised_method> {
+    if (!g.impl || !g.impl->interface) { return stdx::none; }
+    const auto iface{c_.nominal_of(*g.impl->interface)};
+    if (!iface) { return stdx::none; }
+    const auto& m{*g.owner->uir};
+    const auto  methods{dyn::interface_methods(*iface)};
+    const auto  met{
+        std::ranges::find(methods, m.string(m.decl_at(g.decl).name), &interface_method::name)};
+    if (met == methods.end()) { return stdx::none; }
+    return promised_method{.iface = iface.raw(), .method = *met};
+}
+
+auto comp::left_out::leading(const generic_fn& g) const -> leading_params {
+    auto       own{leading_of(*g.owner->uir, g.func)};
+    const auto met{own.params.empty() ? stdx::none : promised(g)};
+    if (!met) { return own; }
+    const auto theirs{leading_of(*met->iface->owner->uir, met->method.func)};
+    for (usize i{0}; i < std::min(own.defaulted.size(), theirs.defaulted.size()); ++i) {
+        own.defaulted[i] = own.defaulted[i] || theirs.defaulted[i];
+    }
+    return own;
 }
 
 auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
@@ -578,17 +602,19 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
                                  .impl          = g.impl,
                                  .bounds        = g.bounds});
         std::vector<ip::index> leading;
+        std::vector<operand>   bound;
         for (const auto param : params) {
             record_reader p{m, m.data_of(param).pl.extra};
             const auto    name{p.str_field()};
             const auto    type_body{p.body_field()};
-            p.skip_body();
-            const auto bits{p.u32_field()};
+            const auto    fallback{p.body_field()};
+            const auto    bits{p.u32_field()};
             if ((bits & flags::PARAM_SELF) != 0) {
                 const auto how{static_cast<ast::type_modifier::modifier>(p.u32_field())};
                 const auto self{members{c_}.self_param_type({.self_type = g.self_type}, how)};
                 if (!self) { return; }
                 sig.bind(param, operand{gir::value{gir::local_id{}, *self}});
+                bound.emplace_back(gir::value{gir::local_id{}, *self});
                 continue;
             }
             if ((bits & flags::PARAM_COMPTIME) == 0 || (bits & flags::PARAM_PACK) != 0) { break; }
@@ -597,12 +623,31 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
                 leading.emplace_back(
                     bounded_bodies{c_}.make_stand_in(*g.owner, name, g.name).get_ip_index());
             } else {
-                if (type_body.empty() || takes == well_known::auto_type) { break; }
-                const auto declared{sig.signature_type(type_body, m.src_of(param))};
+                const bool untyped{type_body.empty() || takes == well_known::auto_type};
+                // An `auto` with a default is of the type of that, or could be anything
+                const auto met{untyped && fallback.empty() ? promised(g) : stdx::none};
+                if (untyped && fallback.empty() && !met) { break; }
+                const auto before{c_.speculate()};
+                const auto given{met ? sig.promised_default(*met, g, bound, source{m.src_of(param)})
+                                 : untyped ? sig.eval_comptime(fallback)
+                                           : result<operand>{operand{ip::index{}}}};
+                if (!given) {
+                    c_.abandon(before);
+                    break;
+                }
+                const auto declared{untyped
+                                        ? result<gsl::not_null<types::type*>>{&sig.type_of(*given)}
+                                        : sig.signature_type(type_body, m.src_of(param))};
                 if (!declared) { break; }
-                leading.emplace_back(bounded_bodies{c_}.unknown_value(name, **declared));
+                if ((*declared)->get_kind() == types::type_kind::TYPE) {
+                    leading.emplace_back(
+                        bounded_bodies{c_}.make_stand_in(*g.owner, name, g.name).get_ip_index());
+                } else {
+                    leading.emplace_back(bounded_bodies{c_}.unknown_value(name, **declared));
+                }
             }
             sig.bind(param, operand{leading.back()});
+            bound.emplace_back(leading.back());
         }
         if (leading.empty()) { return; }
         bounded_bodies{c_}.bound_by_clause(sig, m, func_where(m, g.func));
@@ -612,7 +657,7 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
         const auto said{[&](ip::index param) { return mentions(**returned, param); }};
         // With no defaults, only those before the first that the result doesn't say may be left out
         const auto lost{std::ranges::find_if_not(leading, said)};
-        if (!leading_of(m, g.func).any_defaulted()) { leading.erase(lost, leading.end()); }
+        if (!this->leading(g).any_defaulted()) { leading.erase(lost, leading.end()); }
         shape.given = static_cast<usize>(std::ranges::count_if(leading, said));
         shape.type.emplace(**returned);
         shape.params = std::move(leading);

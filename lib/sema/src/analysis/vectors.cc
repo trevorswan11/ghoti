@@ -61,6 +61,13 @@ auto vectors::lanes_of(const operand& op, const types::element_count& len)
     return lanes;
 }
 
+namespace {
+
+// The longest array whose `@splat` is written out element by element at compile time
+constexpr u64 MAX_KNOWN_SPLAT{u64{1} << 24};
+
+} // namespace
+
 auto vectors::splat(const operand& scalar, types::type& vector, const source& src)
     -> result<operand> {
     const auto& vec{*types::vector_of(vector)};
@@ -83,9 +90,22 @@ auto vectors::splat_array(const operand& scalar, types::type& array, const sourc
     const auto& arr{array.get_data().as<types::array>()};
     auto&       elem{arr.underlying};
     const auto  value{TRY(a_.coerce_to(scalar, elem, src, {.what = use_site::kind::STORE}))};
-    if (const auto known{a_.comptime_value(value)}) {
-        const auto len{arr.len.known()};
+    const auto  len{arr.len.known()};
+    // A large one is filled where it runs, as with a value only known there
+    const bool large{len && *len > MAX_KNOWN_SPLAT};
+    const bool runs{a_.gir_fn_ && !a_.is_comptime()};
+    if (const auto known{a_.comptime_value(value)}; known && !(large && runs)) {
         if (!len) { return operand{a_.comp_.constants().intern(ip::undefined_value{}, array)}; }
+        if (large) {
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("`@splat` of {} elements is too many to know at compile time, where "
+                            "{} is the most; fill it when the program runs",
+                            *len,
+                            MAX_KNOWN_SPLAT));
+        }
         return operand{a_.comp_.constants().intern(
             ip::aggregate_value{std::vector<stdx::option<ip::index>>(*len, *known)}, array)};
     }
@@ -95,7 +115,18 @@ auto vectors::splat_array(const operand& scalar, types::type& array, const sourc
     const auto fill{TRY(a_.as_runtime(value, src))};
     const auto slot{a_.builder_.emit_alloca(array)};
     fill_array(slot, array, fill);
+    end_array(slot, array);
     return operand{gir::value{a_.builder_.emit_load(slot, array), array}};
+}
+
+auto vectors::end_array(gir::local_id slot, types::type& array) -> void {
+    const auto& arr{array.get_data().as<types::array>()};
+    if (!arr.null_terminated) { return; }
+    const auto at{a_.builder_.emit_get_element_ptr(
+        gir::value{slot, array}, {a_.length_constant(arr.len)}, arr.underlying)};
+    const auto zero{a_.comp_.constants().intern(ip::zero_value{}, arr.underlying)};
+    a_.builder_.emit_store(gir::value{at, arr.underlying}, a_.constant(zero, arr.underlying))
+        .is_initializer = true;
 }
 
 auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::value& fill) -> void {
@@ -325,6 +356,17 @@ auto vectors::vector_binary(const binary_info& info,
     // A scalar takes the vector side's lanes
     const auto len{lhs_vec ? lhs_vec->len : rhs_vec->len};
     auto&      lane{lhs_vec ? lhs_vec->underlying : rhs_vec->underlying};
+    const bool applies{info.cls == op_class::SHIFT     ? is_int_like(lane)
+                       : info.cls == op_class::BITWISE ? is_int_like(lane) || is_bool(lane)
+                                                       : true};
+    if (!applies) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::OPERATOR_TYPE_MISMATCH,
+                               fmt::format("Lanes of type '{}' have no bits to {}",
+                                           ctx.type_display_name(lane),
+                                           info.cls == op_class::SHIFT ? "shift" : "combine"));
+    }
     const auto l{TRY(vector_operand(lhs, lane, len, src))};
     // A known vector is built before a runtime scalar is broadcast against it
     stdx::option<gir::value> built_l;

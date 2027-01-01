@@ -1,0 +1,52 @@
+const Words = struct<'t> {
+    rest: []'t u8,
+
+    pub const next = fn(&mut self): builtin.Option([]'t u8) {
+        if (self.rest.len == 0) {
+            return .none;
+        }
+        let word = self.rest[..1];
+        self.rest = self.rest[1..];
+        return .some(word);
+    };
+};
+
+const longer = fn<'a>(x: []'a u8, y: []'a u8): []'a u8 {
+    return if (x.len > y.len) x else y;
+};
+
+const Stack = struct {
+    items: [4]i32,
+    len: usize,
+
+    pub const top = fn(&mut? self): &mut? i32 {
+        return &mut? self.items[self.len - 1];
+    };
+
+    @[invalidates] pub const push = fn(&mut self, x: i32): void {
+        self.items[self.len] = x;
+        self.len += 1;
+    };
+};
+
+const Lent = fn<'r>(comptime F: type): type {
+    return struct { f: &'r F };
+};
+
+pub const main = fn(): i32 {
+    let text: []u8 = "abc";
+    let mut words: Words = .{ .rest = text };
+    let mut last: []u8 = "";
+    while (words.next()) |w| {
+        last = longer(last, w);
+    }
+    let mut s: Stack = .{ .items = .{ 1, 2, 3, 4 }, .len = 1 };
+    s.push(7);
+    s.top() += 1;
+    let add = fn(x: i32): i32 |&s| {
+        return x + s.top();
+    };
+
+    let held: Lent(@TypeOf(add)) = .{ .f = &add };
+    return held.f(1) + @as(i32, @intCast(last.len));
+};
