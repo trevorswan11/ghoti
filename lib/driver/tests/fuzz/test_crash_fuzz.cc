@@ -132,12 +132,21 @@ TEST_CASE("Fuzz string literals are joined and unescaped, and page samples cut o
 TEST_CASE("Fuzz string literals keep the bytes their escapes stand for") {
     CHECK(fuzz::string_literals(R"x(f("'\xF0\x9F\x98\x80'", "\101\t\u00E9\"");)x") ==
           std::vector<std::string>{"'\xF0\x9F\x98\x80'", "A\t\xC3\xA9\""});
+    CHECK(fuzz::string_literals(R"x(f("\x000041", "\1012");)x") ==
+          std::vector<std::string>{"A", "A2"});
 }
 
 TEST_CASE("Fuzz seeds use every keyword, builtin and attribute") {
-    ankerl::unordered_dense::set<std::string> words, attributes;
+    ankerl::unordered_dense::set<std::string> words, builtins, attributes;
     for (const auto& program : fuzz::seed_programs(repo_root())) {
-        for (const auto token : fuzz::tokenize(program.source)) { words.emplace(token); }
+        std::string_view last;
+        for (const auto token : fuzz::tokenize(program.source)) {
+            words.emplace(token);
+            // A name alone, as a local's may be, uses no builtin
+            if (last == "@") { builtins.emplace(fmt::format("@{}", token)); }
+            if (token.starts_with('@')) { builtins.emplace(token); }
+            last = token;
+        }
         // An attribute's name is one only in a `@[...]`
         for (usize at{program.source.find("@[")}; at != std::string::npos;
              at = program.source.find("@[", at + 2)) {
@@ -153,10 +162,7 @@ TEST_CASE("Fuzz seeds use every keyword, builtin and attribute") {
         if (named && !words.contains(std::string{spelling})) { unused.emplace_back(spelling); }
     }
     for (const auto& def : syntax::ALL_BUILTINS) {
-        if (!words.contains(std::string{def.name.substr(1)}) &&
-            !words.contains(std::string{def.name})) {
-            unused.emplace_back(def.name);
-        }
+        if (!builtins.contains(std::string{def.name})) { unused.emplace_back(def.name); }
     }
     constexpr std::array known{
 #define GHOTI_ATTRIBUTE(id, spelling, ...) std::string_view{spelling},

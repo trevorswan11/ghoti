@@ -659,7 +659,8 @@ namespace {
     }};
     if (text[at] == 'x' || (text[at] >= '0' && text[at] <= '7')) {
         const bool hex{text[at] == 'x'};
-        const auto [value, end]{digits(at + (hex ? 1 : 0), hex ? 2 : 3, hex ? 16 : 8)};
+        // An octal escape takes three digits at most, a hex one all that follow
+        const auto [value, end]{digits(at + (hex ? 1 : 0), hex ? text.size() : 3, hex ? 16 : 8)};
         out += static_cast<char>(value);
         return end;
     }

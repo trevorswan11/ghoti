@@ -172,20 +172,17 @@ TEST_CASE("A `@splat` too long to write out is filled where it runs") {
 }
 
 TEST_CASE("A long `@splat` filled where it runs still ends in its sentinel") {
-    const auto stores{[](std::string_view type) {
-        auto       ctx{helpers::checked_program(
+    const auto filled{[](std::string_view type) {
+        auto ctx{helpers::checked_program(
             fmt::format("let mut space: {} = undefined;\n"
                         "pub const fill = fn(): void {{ space = @splat(1); }};\n",
                         type))};
-        const auto text{helpers::dump_named_fn(*ctx, "fill")};
-        usize      count{0};
-        for (auto at{text.find("store")}; at != std::string::npos;
-             at = text.find("store", at + 1)) {
-            ++count;
-        }
-        return count;
+        return helpers::dump_named_fn(*ctx, "fill");
     }};
-    CHECK(stores("[16777217:0]u8") == stores("[16777217]u8") + 1);
+    // The zero goes one past the last element the loop fills
+    constexpr std::string_view END{" = get_element_ptr u8 %1, 16777217\n    store zero, %8\n"};
+    CHECK(filled("[16777217:0]u8").contains(END));
+    CHECK_FALSE(filled("[16777217]u8").contains("store zero"));
 }
 
 } // namespace ghoti::tests
