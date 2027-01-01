@@ -1401,6 +1401,8 @@ TEST_CASE("A call that calls itself with the same arguments is reported at once"
     CAPTURE(source);
     const helpers::analysis_run run{fmt::format("{}pub const X = f(1);\n", source)};
     CHECK(run.codes() == std::vector{error::COMPTIME_RECURSION_LIMIT_EXCEEDED});
+    // Running into the limit has the same code
+    CHECK(run.messages().front().contains("calls itself with the same arguments"));
 }
 
 TEST_CASE("A call with the same arguments ends when memory outside it has changed") {

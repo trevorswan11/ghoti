@@ -3251,6 +3251,10 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
         fn.skip_body().skip_body().skip_body().skip_u32();
         if ((fn.u32_field() & flags::BODYLESS) != 0) { return stdx::option<operand>{}; }
 
+        // Its body's types count how long a chain of types made by one another they end
+        const auto  on{c_.nominal_of(*applied.target)};
+        const usize depth{on ? on->made_depth + 1 : 0};
+
         // A plain impl's default is named in the impl's scope, like the methods it writes out
         auto member{impl_context(applied)};
         member.captures      = std::move(read.captures);
@@ -3268,8 +3272,9 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
         const auto owner_decl{iface->declaring_decl.value_or(m.root_namespace().decls.front())};
         const auto value{TRY(c_.declare_function(u, owner_decl, *func, member))};
         // Messages name the method, not the declaration it is reported under
-        if (const auto made{value.as_opt<function_ref>()}; made && made->fn->source_name.empty()) {
-            made->fn->source_name = method;
+        if (const auto made{value.as_opt<function_ref>()}) {
+            if (made->fn->source_name.empty()) { made->fn->source_name = method; }
+            if (!made->fn->sealed) { made->fn->made_depth = depth; }
         }
         if (applied.sealed) {
             c_.sealed_defaults_.emplace(std::pair{&applied, i}, value);

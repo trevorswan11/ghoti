@@ -203,10 +203,18 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     auto       member{member_context_here()};
     member.captures.clear();
     member.pack_captures.clear();
+    member.self_capture = stdx::none;
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
         const auto by_ref{rec.u32_field() & flags::CAPTURE_BY_REF};
         rec.skip_str();
+        // One bound in a block of the declaration's value may call itself by that name
+        const auto named{as_inst(value_ref)};
+        if (callables{*this}.names_itself(named) && callables{*this}.binder_of(inst) == named) {
+            member.self_capture.emplace(i);
+            member.captures.emplace_back(callables{*this}.capture_placeholder());
+            continue;
+        }
         if (by_ref != 0) {
             return comp_.report(u_,
                                 src,
@@ -266,14 +274,6 @@ auto analyzer::declare_further_literal(inst_id func, member_context member) -> r
     auto declared{TRY(comp_.declare_function(u_, *declared_, func, member))};
     if (const auto fn{declared.as_opt<function_ref>()}) { comp_.request_body(*fn->fn); }
     return declared;
-}
-
-auto analyzer::closure_declares(inst_id func) const -> bool {
-    if (!declaring_) { return false; }
-    const auto closure{yielded_closure(mod(), mod().decl_at(*declaring_))};
-    if (!closure) { return false; }
-    record_reader rec{record(*closure)};
-    return as_inst(*rec.ref_field()) == func;
 }
 
 auto analyzer::global_symbol(decl_id decl, const source& src) -> result<std::string> {

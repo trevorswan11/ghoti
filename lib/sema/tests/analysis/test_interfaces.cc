@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
+#include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
 #include "support/diagnostic.hh"
@@ -1199,6 +1200,53 @@ impl S {
     }
 }
 pub const main = fn(): i32 { let s: S = .{ .v = 4 }; return s.get(); };
+)");
+}
+
+TEST_CASE("A default that declares a type deriving its own interface is made for only so many") {
+    const auto run{helpers::analyze_rejected(R"(
+pub const main = fn(): i32 {
+    const I = interface {
+        pub const add = fn(&self): i32 { @[derive(I)] const R = struct {}; return 1; };
+    };
+    @[derive(I)] const S = struct {};
+    let s = S{};
+    return s.add();
+};
+)")};
+    CHECK(run.codes() == std::vector{sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED});
+}
+
+TEST_CASE("An impl may not write through more than its interface gives it, nor give less") {
+    const auto        codes{[](std::string_view required, std::string_view given) {
+        return helpers::analyze_rejected(
+                   fmt::format("const I = interface {{ pub const f = fn(&self{}; }};\n"
+                               "const k: i32 = 3;\n"
+                               "const S = struct {{ v: i32 }};\n"
+                               "impl I for S {{ pub const f = fn(&self{} {{ return &k; }}; }}\n"
+                               "pub const main = fn(): i32 {{ let s = S{{ .v = 1 }}; "
+                               "let d: &dyn I = &s; _ = d; return 0; }};\n",
+                               required,
+                               given))
+            .codes();
+    }};
+    const std::vector mismatch{sema::error::IMPL_SIGNATURE_MISMATCH};
+    CHECK(codes("): &mut i32", "): &i32") == mismatch);
+    CHECK(codes(", x: &i32): &i32", ", _: &mut i32): &i32") == mismatch);
+    CHECK(codes(", x: []i32): &i32", ", _: []mut i32): &i32") == mismatch);
+    CHECK(codes(", x: ^i32): &i32", ", _: ^mut i32): &i32") == mismatch);
+
+    // One that asks for less, or gives more, does all the interface says
+    helpers::expect_accepted(R"(
+const I = interface { pub const f = fn(&mut self, x: &mut i32): &i32; };
+const S = struct { v: i32 };
+impl I for S { pub const f = fn(&mut self, x: &i32): &mut i32 { self.v = *x; return &mut self.v; }; }
+pub const main = fn(): i32 {
+    let mut s = S{ .v = 1 };
+    let mut n: i32 = 4;
+    let d: &mut dyn I = &mut s;
+    return *d.f(&mut n);
+};
 )");
 }
 

@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -574,6 +575,47 @@ TEST_CASE("A function type written in parentheses has no `self`") {
                                "pub const f = fn(x: (fn(&self): i32)): void { _ = x; };\n")};
     CAPTURE(source);
     CHECK(helpers::raised(source, sema::error::ILLEGAL_SELF_PARAMETER));
+}
+
+TEST_CASE("A parameter's `impl Fn` can't name that parameter or a later one") {
+    const auto params{GENERATE(as<std::string_view>{},
+                               "h: impl Fn(i: usize): h",
+                               "h: impl Fn(i: h): usize",
+                               "h: impl Fn(i: @TypeOf(y)): usize, y: usize = 1")};
+    CAPTURE(params);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const g = fn({}): usize {{ return 1; }};\n"
+                    "const id = fn(i: usize): usize {{ return i; }};\n"
+                    "pub const main = fn(): i32 {{ return @intCast(i32, g(id)); }};\n",
+                    params))};
+    CHECK(run.codes() == std::vector{sema::error::UNDECLARED_IDENTIFIER});
+}
+
+TEST_CASE("A function value may not write through more than its type gives it, nor give less") {
+    CHECK(helpers::analyze_rejected(R"(
+        const H = struct { f: fn(x: &i32): void };
+        const put = fn(x: &mut i32): void { x = 9; };
+        pub const main = fn(): i32 { let h: H = .{ .f = put }; _ = h; return 0; };
+    )")
+              .codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(helpers::analyze_rejected(R"(
+        const k: i32 = 3;
+        const get = fn(): &i32 { return &k; };
+        const run = fn(f: fn(): &mut i32): void { let r = f(); r = 5; };
+        pub const main = fn(): i32 { run(get); return k; };
+    )")
+              .codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(built_source(R"(
+        const H = struct { f: fn(x: &mut i32): void };
+        const see = fn(x: &i32): void { _ = x; };
+        pub const main = fn(): i32 {
+            let h: H = .{ .f = see };
+            let mut n: i32 = 4;
+            (h.f)(&mut n);
+            return n;
+        };
+    )")
+              .built);
 }
 
 } // namespace ghoti::tests

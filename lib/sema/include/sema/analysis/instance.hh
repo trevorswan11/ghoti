@@ -535,7 +535,9 @@ struct generic_fn {
 struct member_context {
     std::vector<ip::index> captures{};
     // The captures holding a pack, as an array of its values
-    std::vector<u32>           pack_captures{};
+    std::vector<u32> pack_captures{};
+    // The capture slot of a literal's own name, which it calls itself by
+    stdx::option<u32>          self_capture{};
     stdx::option<types::type&> self_type{};
     // The prefix a ctor instance's members are named under: `Box__u8`
     std::string_view       symbol_prefix{};

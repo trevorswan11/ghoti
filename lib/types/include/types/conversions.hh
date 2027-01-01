@@ -9,7 +9,10 @@
 
 namespace ghoti::types {
 
+// Whether `a` and `b` are one type apart from `mut` and `volatile`, at any depth
 [[nodiscard]] auto is_same_unqualified(const type& a, const type& b) noexcept -> bool;
+// Whether a value of `from` used as a `to`, the same but for `mut`, could write what it couldn't
+[[nodiscard]] auto gains_access(const type& from, const type& to) noexcept -> bool;
 [[nodiscard]] auto is_assignable(const type& src, const type& dest) noexcept -> bool;
 
 [[nodiscard]] auto is_implicit_widenable(const type& from, const type& to) noexcept -> bool;

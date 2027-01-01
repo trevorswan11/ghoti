@@ -863,6 +863,7 @@ auto compilation::declare_function(const unit&           u,
         .generator     = gen,
         .unmet         = std::move(unmet),
     }))};
+    fn.self_capture = member.self_capture;
     if (gen) { comp::generators{*this}.settle_on_demand(fn); }
     if (!member.on_use && !fn.unmet) { request_body(fn); }
     return function_ref{&fn};

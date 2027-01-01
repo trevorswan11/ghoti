@@ -458,7 +458,8 @@ auto analyzer::probe_errors(gsl::span<const inst_id> body, std::vector<sema::err
     auto       used{used_globals_};
     auto       outer_checks{comp_.set_aside_checks()};
     const auto reported{comp_.report_count()};
-    const auto out{analyze_unemitted(body)};
+    // The checks below ask which temporaries it made, so they aren't set aside with it
+    const auto out{in_scratch([&] { return analyze_body(body); })};
     if (out && comp_.report_count() == reported) { check_definedness(body); }
     if (out && comp_.report_count() == reported) { check_borrows(body, true); }
     comp_.analyze_probed_bodies();
@@ -498,6 +499,13 @@ auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
 }
 
 auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> {
+    // What it makes is never emitted, so the statement around it has none of it to drop
+    auto       outer_temps{std::exchange(temps_, {})};
+    auto       outer_scopes{std::exchange(temp_scopes_, {})};
+    const auto restore{gsl::finally([&] {
+        temps_       = std::move(outer_temps);
+        temp_scopes_ = std::move(outer_scopes);
+    })};
     return in_scratch([&] { return analyze_body(body); });
 }
 

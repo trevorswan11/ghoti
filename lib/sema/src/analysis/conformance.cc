@@ -838,12 +838,18 @@ auto comp::conformance::unmet_binding(types::type& target, types::type& iface)
         return stdx::option<std::string>{
             fmt::format("its `{}` isn't known here", bound->names.front())};
     }
+    // The `i32` a mutable array holds is the same type, where `&i32` and `&mut i32` are two
+    const auto  is_same{[&](types::type& a, types::type& b) {
+        const bool views{types::pointee_of(a) || a.get_kind() == types::type_kind::SLICE};
+        return &a == &b || (!views && a.get_kind() == b.get_kind() &&
+                            c_.ctx_.pool.with_const(a, true) == c_.ctx_.pool.with_const(b, true));
+    }};
     const auto& at{n->owner->uir->src_of(n->inst)};
     for (usize i{0}; i < bound->names.size(); ++i) {
         const auto name{bound->names[i]};
         auto&      wanted{*bound->types[i]};
         const auto value{TRY(comp::dyn{c_}.associated_value(*n, applied, name, at))};
-        if (c_.constants().is_type(value) && &c_.constants().type_at(value) == &wanted) {
+        if (c_.constants().is_type(value) && is_same(c_.constants().type_at(value), wanted)) {
             continue;
         }
         const auto have{c_.constants().is_type(value)
@@ -962,7 +968,9 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
         param.skip_str();
         const auto wanted{eval(param.body_field())};
         if (!wanted) { break; }
-        if (!types::is_same_unqualified(*wanted, *got->params[p])) {
+        // A caller gives what the interface asks for, which the impl may not write through more
+        if (!types::is_same_unqualified(*wanted, *got->params[p]) ||
+            types::gains_access(*wanted, *got->params[p])) {
             return differs(fmt::format("parameter {} type", p - first + 1));
         }
     }
@@ -974,7 +982,8 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
         return differs(fmt::format("kind, which must be `{} fn`,", keywords_of(*kind)));
     }
     const auto& compared{kind && made ? *made->yields : got->return_type};
-    if (const auto wanted{eval(ret)}; wanted && !types::is_same_unqualified(*wanted, compared)) {
+    if (const auto wanted{eval(ret)}; wanted && (!types::is_same_unqualified(*wanted, compared) ||
+                                                 types::gains_access(compared, *wanted))) {
         return differs("return type");
     }
     return stdx::none;

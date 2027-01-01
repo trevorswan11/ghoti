@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <ranges>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include <fmt/format.h>
@@ -84,6 +85,21 @@ namespace {
     case type_kind::F128: return 113;
     default:              return 0;
     }
+}
+
+// How much a view may be written through: not at all, as its `mut?` parameter allows, or freely
+[[nodiscard]] auto access_of(const type& view) noexcept -> u8 {
+    return view.is_poly() ? 1 : view.is_constant() ? 0 : 2;
+}
+
+// Whether a function of `a` takes all that `b` is given, and gives no less than `b` promises
+[[nodiscard]] auto keeps_access(const types::function& a, const types::function& b) noexcept
+    -> bool {
+    return std::ranges::none_of(std::views::zip(b.params, a.params),
+                                [](const auto& pair) {
+                                    return gains_access(*std::get<0>(pair), *std::get<1>(pair));
+                                }) &&
+           !gains_access(a.return_type, b.return_type);
 }
 
 [[nodiscard]] auto same_signature(const types::function& a,
@@ -428,12 +444,31 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
         const auto f_a{a.get_data().as_opt<types::function>()};
         const auto f_b{b.get_data().as_opt<types::function>()};
         if (!f_a || !f_b) { return a == b; }
-        return f_a->erased == f_b->erased && is_same_fn_signature(a, b);
+        return f_a->erased == f_b->erased && is_same_fn_signature(a, b) &&
+               keeps_access(*f_a, *f_b) && keeps_access(*f_b, *f_a);
     }
     default:
         // `c_longdouble` is its own type, apart from the float it's sized as
         if (is_float(kind)) { return is_c_longdouble(a) == is_c_longdouble(b); }
         return is_numeric(kind);
+    }
+}
+
+auto gains_access(const type& from, const type& to) noexcept -> bool {
+    if (from == to || from.get_kind() != to.get_kind()) { return false; }
+    // Whether `from` or what it leads to gains it, for a kind whose data is an `Of`
+    const auto within{[&]<typename Of>(bool is_view) {
+        if (is_view && access_of(to) > access_of(from)) { return true; }
+        const auto a{from.get_data().as_opt<Of>()};
+        const auto b{to.get_data().as_opt<Of>()};
+        return a && b && gains_access(a->underlying, b->underlying);
+    }};
+    switch (from.get_kind()) {
+    case type_kind::POINTER:   return within.template operator()<types::pointer>(true);
+    case type_kind::REFERENCE: return within.template operator()<types::reference>(true);
+    case type_kind::SLICE:     return within.template operator()<types::slice>(true);
+    case type_kind::ARRAY:     return within.template operator()<types::array>(false);
+    default:                   return false;
     }
 }
 
@@ -451,7 +486,7 @@ auto is_fn_assignable(const type& src, const type& dest) noexcept -> bool {
     if (f_src->erased && !f_dest->erased) { return false; }
     // A trampoline cannot forward C varargs, but it calls code of any convention
     if (f_dest->erased && f_src->is_variadic) { return false; }
-    return same_signature(*f_src, *f_dest, !f_dest->erased);
+    return same_signature(*f_src, *f_dest, !f_dest->erased) && keeps_access(*f_src, *f_dest);
 }
 
 auto is_assignable(const type& src, const type& dest) noexcept -> bool {

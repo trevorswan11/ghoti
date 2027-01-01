@@ -424,7 +424,7 @@ auto compilation::closure_generic(const types::type& type) -> stdx::option<gener
 }
 
 auto callables::wrapping_closure(inst_id func) const -> bool {
-    // Only the loads and captures of what the closure captures come between the two
+    // Only what reads the values the closure captures comes between the two
     const auto& m{a_.mod()};
     for (auto at{std::to_underlying(func) + 1}; at < m.instruction_count(); ++at) {
         const inst_id next{at};
@@ -434,7 +434,7 @@ auto callables::wrapping_closure(inst_id func) const -> bool {
             return as_inst(*rec.ref_field()) == func;
         }
 
-        if (t != tag::load && t != tag::capture) { return false; }
+        if (t != tag::load && t != tag::capture && t != tag::own_type) { return false; }
     }
 
     return false;
@@ -1357,7 +1357,7 @@ auto callables::as_thin_callable(const operand& op, types::type& target, const s
     if (named) {
         auto& type{*named->type};
         TRY(where{a_}.require_met(*named, src));
-        if (!types::is_same_unqualified(type, signature)) { return stdx::none; }
+        if (!types::is_fn_assignable(type, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*named, a_.u_, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*named);
@@ -1366,7 +1366,7 @@ auto callables::as_thin_callable(const operand& op, types::type& target, const s
     }
 
     // A `fn` is never null, so a `^fn` takes it as it is
-    if (!pointer || !types::is_same_unqualified(given, signature)) { return stdx::none; }
+    if (!pointer || !types::is_fn_assignable(given, signature)) { return stdx::none; }
     return operand{gir::value{TRY(a_.as_runtime(op, src)).data, target}};
 }
 

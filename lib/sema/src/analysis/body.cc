@@ -1108,6 +1108,18 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
         // What depends on unreadable source has no value either
         if (comp_.saw_unreadable() && !comp_.speculating()) { return stdx::err{stop::POISON}; }
 
+        // A parameter has no value yet where its own type, or that of one before it, is read
+        if (!comp_.speculating() && std::to_underlying(inst) < mod().instruction_count() &&
+            mod().tag_of(inst) == tag::param) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::UNDECLARED_IDENTIFIER,
+                fmt::format("'{}' can't be used in its own type, or in that of a parameter before "
+                            "it",
+                            record(inst).str_field()));
+        }
+
         // Only a speculated signature reads a parameter it never bound
         ASSERT(comp_.speculating(), "a body reads only its own instructions' values");
         return comp_.needs_runtime(u_, src);

@@ -693,8 +693,6 @@ class analyzer {
     [[nodiscard]] auto analyze_closure(inst_id inst) -> result<operand>;
     // What a function this analyzer declares sees of the type around it
     [[nodiscard]] auto member_context_here() -> member_context;
-    // Whether the declaration's value is a closure of `func`, which declares it instead
-    [[nodiscard]] auto closure_declares(inst_id func) const -> bool;
     // A literal after the first in one module-level declaration, as a function of its own
     [[nodiscard]] auto declare_further_literal(inst_id func, member_context member)
         -> result<operand>;

@@ -517,4 +517,13 @@ TEST_CASE("`@TypeOf` asks an async body's operand for its type alone") {
     )")) == 14);
 }
 
+TEST_CASE("An error beside `@TypeOf` of a call leaves an async body nothing of it to drop") {
+    CHECK(helpers::raised(with_runtime(R"(
+        const twice = async fn(x: i32): i32 { return x * 2; };
+        const go = async fn(): i32 { return missing(@TypeOf(twice(1))); };
+        pub const main = fn(): i32 { return run(go()); };
+    )"),
+                          sema::error::UNDECLARED_IDENTIFIER));
+}
+
 } // namespace ghoti::tests

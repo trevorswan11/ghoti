@@ -512,6 +512,7 @@ auto comp::generics::declare_generic(const unit&           u,
         .bounds        = member.bounds,
         .enclosing     = enclosing,
     }))};
+    fn.self_capture = member.self_capture;
     return generic_ref{&fn};
 }
 

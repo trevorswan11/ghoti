@@ -503,4 +503,44 @@ TEST_CASE("What is known at compile time has no copy for a closure to change") {
                           sema::error::ILLEGAL_CLOSURE_CAPTURE));
 }
 
+TEST_CASE("A closure in a module-level constant's block may use what it captures in any branch") {
+    CHECK(helpers::compile_and_run(R"(
+        const picked = blk: {
+            const k: i32 = 7;
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else k; };
+            break :blk f;
+        };
+        const matched = blk: {
+            const k: i32 = 9;
+            break :blk fn(n: i32): i32 { return match (n) { 1 => 2, _ => k }; };
+        };
+        pub const main = fn(): i32 { return picked(4) * 10 + matched(1) + matched(3); };
+    )") == 81);
+}
+
+TEST_CASE("A function in a module-level constant's block may call itself by its name") {
+    CHECK(helpers::compile_and_run(R"(
+        const fact = blk: {
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else n * f(n - 1); };
+            break :blk f;
+        };
+        const known = blk: {
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else n * f(n - 1); };
+            break :blk f(5);
+        };
+        const generic = blk: {
+            let f = fn(n: auto): i32 { return if (n < 2) 1 else 2 + f(n - 1); };
+            break :blk f;
+        };
+        const both = blk: {
+            let k: i32 = 3;
+            let f = fn(n: i32): i32 { return if (n < 2) k else n * f(n - 1); };
+            break :blk f;
+        };
+        pub const main = fn(): i32 {
+            return fact(4) + known + generic(@as(i32, 3)) + both(2);
+        };
+    )") == 155);
+}
+
 } // namespace ghoti::tests

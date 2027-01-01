@@ -47,6 +47,8 @@ struct nominal {
     nominal_state               state{nominal_state::DECLARED};
     // Created inside a comptime call, whose instance its members would need
     bool in_call{false};
+    // How many instances made one another on the way to the body it's declared in
+    usize made_depth{0};
     // An enum's value for each variant, in declaration order
     std::vector<big_int> enum_values{};
     // The comptime values its `capture`s read
