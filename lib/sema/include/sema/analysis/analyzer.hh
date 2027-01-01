@@ -1399,6 +1399,8 @@ class analyzer {
     [[nodiscard]] auto analyze_unreachable(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_block_comptime(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr_comptime(inst_id inst) -> result<operand>;
+    // Drops a skipped arm's value errors, if any, and ends the segments it made from `opened` on
+    auto drop_skipped_errors(usize reported, usize opened) -> bool;
     // What a compile-time loop gave, or with its `body` only indexed, where a check can't run it
     [[nodiscard]] auto index_unless_run(result<operand> ran, gsl::span<const inst_id> body)
         -> result<operand>;
@@ -1486,6 +1488,11 @@ class analyzer {
     [[nodiscard]] auto condition(const operand& op, const source& src) -> result<gir::value>;
     [[nodiscard]] auto void_value() -> operand;
 
+    // Calls the instance of `g` that `binding` makes with `args`
+    [[nodiscard]] auto call_bound(generic_fn&           g,
+                                  std::vector<call_arg> args,
+                                  generic_binding       binding,
+                                  const bound_call&     how) -> result<operand>;
     // A call whose `mut?` result takes the mutability its `mut?` argument has
     [[nodiscard]] auto call_following_poly(instance&            target,
                                            std::vector<operand> values,

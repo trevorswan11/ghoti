@@ -2912,3 +2912,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a closure written in a type that captures a pack crashed the compiler
 - Fixed: a call of an `extern` function with too few arguments crashed the compiler, or said that it takes none
 - Fixed: `@compiles` and `@compileErrors` checked only part of a function that reads `@returnAddress()`, as one that allocates does, and could miss its errors
+- Fixed: code that a condition known at compile time skips, as in `if (false) { let b: Box(u8) = make(); }`, couldn't name a type that nothing else in the program makes, with "expected a type, found a value of type 'type'"
+- Fixed: a generic function given to a `dyn Fn(): T` with too few parameters for it crashed the compiler

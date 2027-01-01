@@ -3315,14 +3315,7 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
 auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
     // First, since a capture known only at runtime is what stops a `const` one being compile time
     const auto declared{TRY(a_.analyze_nominal_decl(inst, types::type_kind::INTERFACE))};
-    if (!a_.is_comptime()) {
-        return a_.comp_.report(a_.u_,
-                               a_.src_of(inst),
-                               sema::error::TYPE_USED_AS_VALUE,
-                               "An interface is a type, so it is declared with `const`");
-    }
-
-    auto& n{*a_.comp_.nominal_of(a_.comp_.constants().type_at(declared.as<ip::index>()))};
+    auto&      n{*a_.comp_.nominal_of(a_.comp_.constants().type_at(declared.as<ip::index>()))};
 
     // Only a `dyn`'s name reads the payload, so it lists only the associated items' names
     if (n.state == nominal_state::DECLARED) {
@@ -3357,6 +3350,12 @@ auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
 
     n.state = nominal_state::RESOLVED;
     if (!n.declaring_decl) { n.declaring_decl = a_.declaring_; }
+    if (!a_.is_comptime()) {
+        return a_.comp_.report(a_.u_,
+                               a_.src_of(inst),
+                               sema::error::TYPE_USED_AS_VALUE,
+                               "An interface is a type, so it is declared with `const`");
+    }
     return a_.interned_type(*n.type);
 }
 

@@ -669,6 +669,18 @@ struct generic_binding {
     std::vector<std::pair<usize, operand>> picked{};
 };
 
+// How a generic is called once its arguments are bound
+struct bound_call {
+    const source&                   src;
+    const stdx::option<gir::value>& env;
+    // How many arguments were given before its defaults filled the rest in
+    usize listed_first;
+    // Whether a helper runs those defaults
+    bool runs;
+    // Whether the first argument is the receiver, which the call didn't list
+    bool receiver;
+};
+
 // How many compile-time frames one analysis may make by default
 inline constexpr usize DEFAULT_FRAME_LIMIT{1'024};
 

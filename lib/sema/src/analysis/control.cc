@@ -433,25 +433,12 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
         // The arm a known condition skips keeps its type errors, but no value it would compute
         switch_to(seg);
         const auto reported{comp_.diagnostic_count()};
+        const auto opened{gir_fn_->segment_count()};
         const bool skipped{known && !taken};
         untaken_ += skipped ? 1 : 0;
         const auto analyzed{analyze_body(body)};
         untaken_ -= skipped ? 1 : 0;
-        if (known && !taken && comp_.drop_value_errors(reported)) {
-            // An arm cut short by a dropped error leaves the segments it opened unreachable
-            const auto here{builder_.get_segment()->get_id()};
-            for (auto at{std::to_underlying(merge) + 1};
-                 gir_fn_->get_segment_opt(gir::segment_id{at});
-                 ++at) {
-                if (gir::segment_id{at} == here) { continue; }
-                switch_to(gir::segment_id{at});
-                if (!terminated()) { builder_.emit_unreachable(); }
-            }
-
-            switch_to(here);
-            if (!terminated()) { builder_.emit_unreachable(); }
-            continue;
-        }
+        if (skipped && drop_skipped_errors(reported, opened)) { continue; }
 
         const auto out{TRY(analyzed)};
         if (out.yielded && !terminated()) {
@@ -465,6 +452,21 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     }
 
     return finish_merge(arrivals, merge, src);
+}
+
+auto analyzer::drop_skipped_errors(usize reported, usize opened) -> bool {
+    if (!comp_.drop_value_errors(reported)) { return false; }
+    // An arm cut short by a dropped error leaves the segments it opened unreachable
+    const auto here{builder_.get_segment()->get_id()};
+    for (usize at{opened}; at < gir_fn_->segment_count(); ++at) {
+        if (gir::segment_id{at} == here) { continue; }
+        switch_to(gir::segment_id{at});
+        if (!terminated()) { builder_.emit_unreachable(); }
+    }
+
+    switch_to(here);
+    if (!terminated()) { builder_.emit_unreachable(); }
+    return true;
 }
 
 auto analyzer::index_unless_run(result<operand> ran, gsl::span<const inst_id> body)

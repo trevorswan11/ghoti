@@ -526,4 +526,14 @@ TEST_CASE("An error beside `@TypeOf` of a call leaves an async body nothing of i
                           sema::error::UNDECLARED_IDENTIFIER));
 }
 
+TEST_CASE("An `errdefer |e|` no failure reaches needs nothing else to name its `Option`") {
+    CHECK(helpers::compile_and_run(R"(
+        const job = async fn(x: i32): builtin.Result(i32, u8) {
+            errdefer |e| { _ = e; }
+            return .ok(x);
+        };
+        pub const main = fn(): i32 { _ = job(1); return 6; };
+    )") == 6);
+}
+
 } // namespace ghoti::tests

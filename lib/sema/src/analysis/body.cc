@@ -1244,6 +1244,13 @@ auto analyzer::denoted_type(const operand& op, const source& src)
         }
         const auto& found{type_of(op)};
         if (found.is_poison()) { return stdx::err{stop::POISON}; }
+        // An arm a known condition skips may name a type that can't be made for it
+        if (index && known_is<ip::undefined_value>(comp_.constants(), *index)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "This type is undefined, so nothing can be made of it");
+        }
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,

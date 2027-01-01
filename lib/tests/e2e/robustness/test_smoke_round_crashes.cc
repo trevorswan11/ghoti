@@ -88,7 +88,7 @@ TEST_CASE("An `undefined` type argument is an error only where it's used, as in 
         const f = fn(comptime T: type, x: i32): i32 { return x + @as(i32, @sizeOf(T)); };
         pub const main = fn(): i32 { return f(undefined, 1); };
     )",
-                          sema::error::TYPE_MISMATCH));
+                          sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
 TEST_CASE("A signature type can't read a runtime parameter's value (#624)") {

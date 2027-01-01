@@ -1925,14 +1925,35 @@ auto analyzer::call_generic(generic_fn&                     g,
         }
     }
 
+    const bound_call how{
+        .src = src, .env = env, .listed_first = listed_first, .runs = runs, .receiver = receiver};
     // An arm a known condition skips runs no call, so it makes no new instance, which a
     // recursion ending on a compile-time argument would otherwise keep making
-    auto& returned{*binding.return_type};
-    if (untaken_ > 0 && returned.get_kind() != types::type_kind::AUTO &&
+    auto&         returned{*binding.return_type};
+    const operand unmade{comp_.constants().intern(ip::undefined_value{}, returned)};
+    const bool    makes_type{returned.get_kind() == types::type_kind::TYPE};
+    if (untaken_ > 0 && !makes_type && returned.get_kind() != types::type_kind::AUTO &&
         !comp_.has_instance(binding.key)) {
-        return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
+        return unmade;
     }
+    // The types its code names are made, and one that can't be there is unknown
+    if (untaken_ > 0 && makes_type) {
+        const auto before{comp_.speculate()};
+        const auto arms{std::exchange(untaken_, 0)};
+        auto       made{call_bound(g, std::move(args), std::move(binding), how)};
+        untaken_ = arms;
+        if (made) { return made; }
+        comp_.abandon(before);
+        return unmade;
+    }
+    return call_bound(g, std::move(args), std::move(binding), how);
+}
 
+auto analyzer::call_bound(generic_fn&           g,
+                          std::vector<call_arg> args,
+                          generic_binding       binding,
+                          const bound_call&     how) -> result<operand> {
+    const auto& src{how.src};
     // A recursion that ran past the limit has reported it, and any new instance would go on
     if (comp_.growth_of(g).runaway && !comp_.has_instance(binding.key)) {
         return stdx::err{stop::POISON};
@@ -1940,13 +1961,14 @@ auto analyzer::call_generic(generic_fn&                     g,
     auto& made{*TRY(comp::generics{comp_}.instance_for(g, std::move(binding)))};
     TRY(note_made_at(g, made, src));
     if (calling_) { left_out{*this}.note_settled(*calling_, g, made, args); }
-    auto& target{runs ? *TRY(comp::default_args{comp_}.helper_for(made, listed_first, u_, src))
-                      : made};
+    auto& target{how.runs
+                     ? *TRY(comp::default_args{comp_}.helper_for(made, how.listed_first, u_, src))
+                     : made};
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined
     std::vector<operand> values;
     for (usize i{0}; i < target.bindings.size(); ++i) {
-        if (runs && i >= listed_first) { break; }
+        if (how.runs && i >= how.listed_first) { break; }
         const auto& bound{target.bindings[i]};
         if (bound.pack_size) {
             // A `comptime` pack's values are bound in the instance
@@ -1968,7 +1990,7 @@ auto analyzer::call_generic(generic_fn&                     g,
         const auto slot{values.size()};
         if (args[i].written && slot < target.params.size()) {
             const use_site site{.what      = use_site::kind::ARGUMENT,
-                                .arg_index = i + 1 - (receiver ? 1 : 0),
+                                .arg_index = i + 1 - (how.receiver ? 1 : 0),
                                 .callee    = comp_.callee_name(target)};
             if (auto borrowed{TRY(calls{*this}.borrow_argument(
                     *target.params[slot], *args[i].written, site, src))}) {
@@ -1980,9 +2002,9 @@ auto analyzer::call_generic(generic_fn&                     g,
         values.emplace_back(std::move(args[i].value));
     }
 
-    ASSERT(!target.env || env, "a capturing local generic is called through its binding");
-    call_env_       = env;
-    receiver_first_ = receiver;
+    ASSERT(!target.env || how.env, "a capturing local generic is called through its binding");
+    call_env_       = how.env;
+    receiver_first_ = how.receiver;
     return call_following_poly(target, std::move(values), src, false);
 }
 

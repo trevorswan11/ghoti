@@ -1383,6 +1383,21 @@ auto callables::instance_for_signature(generic_fn&            g,
                                fmt::format("`{}` is not a function", g.name));
     }
 
+    const auto& m{*g.owner->uir};
+    const auto  takes{counted_arguments(m, g.func)};
+    const auto  given{signature.params.size()};
+    const auto  receivers{params_marked(m, g.func, flags::PARAM_SELF).size()};
+    if (given < takes.least + receivers) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::CLOSURE_SIGNATURE_MISMATCH,
+            fmt::format("This generic function needs {} argument{}, and what holds it gives {}",
+                        takes.least + receivers,
+                        takes.least + receivers == 1 ? "" : "s",
+                        given));
+    }
+
     std::vector<call_arg> args;
     for (const auto param : signature.params) {
         args.emplace_back(call_arg{.value = operand{gir::value{gir::local_id{}, *param}}});

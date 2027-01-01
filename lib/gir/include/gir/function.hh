@@ -209,6 +209,8 @@ class function {
         return *self.segments_[idx];
     }
 
+    [[nodiscard]] auto segment_count() const noexcept -> usize { return segments_.size(); }
+
     auto next_local_id(local_kind kind = local_kind::TEMPORARY) noexcept -> local_id {
         return local_id{next_local_index_++, kind};
     }
