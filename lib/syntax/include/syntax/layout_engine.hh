@@ -1,9 +1,11 @@
 #pragma once
 
 #include <initializer_list>
+#include <limits>
 #include <ostream>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
@@ -34,8 +36,13 @@ struct layout_state {
     std::vector<layout_command> stack;
     u32                         current_width{0};
     u16                         pending_cols{0};
-    // How many line breaks were printed
+    // How many line breaks were printed, and how many of them end the layout
     u32 lines{0};
+    u32 stop_after{std::numeric_limits<u32>::max()};
+    // Whether the layout is only tried out, what last broke in it, and whether it was too long
+    bool                 simulated{false};
+    stdx::option<doc_id> breaker{};
+    bool                 overflows{false};
 };
 
 class layout_engine {
@@ -69,8 +76,10 @@ class layout_engine {
   private:
     // Renders until `until` commands are left. A simulation renders without `lookahead`
     auto lay_out(layout_state& state, usize until, std::ostream& os, bool lookahead) const -> void;
-    // The column a group's last line ends at when it's laid out broken
-    auto broken_end(const layout_state& state, doc_id child, u16 indent_cols) const -> u32;
+    // Whether the line after the group `doc` ends where it does if the group breaks, so it needn't
+    auto breaks_either_way(const layout_state& state, doc_id doc, u16 indent_cols) const -> bool;
+    // Whether `inner` is `outer` or a part of it
+    auto holds(doc_id outer, doc_id inner) const -> bool;
     // Whether a flat group's own groups all stay flat as well, so it's printed on one line
     auto stays_flat(const layout_state& state, doc_id child, u16 indent_cols) const -> bool;
 
@@ -87,21 +96,17 @@ class layout_engine {
                   std::initializer_list<doc_id>   docs,
                   gsl::span<const layout_command> rest) const noexcept -> bool;
     // Whether breaking what is before `rest` neither keeps `rest` whole nor makes it fit
-    auto breaks_either_way(gsl::span<const layout_command> rest,
-                           i64                             flat_left,
-                           i64                             broken_left) const -> bool;
+    auto overflows_either_way(gsl::span<const layout_command> rest,
+                              i64                             flat_left,
+                              i64                             broken_left) const -> bool;
     auto measure(doc_id doc, i64& width_left) const noexcept -> bool;
     // Measures `doc` in `mode` to first break: true on break, false on overflow, none on end
     auto measure_until_break(doc_id      doc,
                              layout_mode mode,
                              i64&        width_left,
                              bool        expands = false) const noexcept -> stdx::option<bool>;
-    // Whether `h` hugs, which takes its first line to fit. `pending`, then `base`, follow it
-    auto hugs(const docs::hug&                h,
-              gsl::span<const layout_command> base,
-              std::vector<layout_command>     pending,
-              u16                             indent,
-              i64                             width_left) const -> bool;
+    // Whether `h` hugs by its own first line, none when it has nothing to break
+    auto hugs(const docs::hug& h, u16 indent, i64 width_left) const -> stdx::option<bool>;
     // The part a fill partway through goes on from, when `command` is one
     auto resumed_part(const layout_command& command) const -> stdx::option<usize>;
     // Measures `pending`, then `base` (innermost last), until the line's first break, with what
@@ -115,6 +120,8 @@ class layout_engine {
     doc_manager& doc_manager_;
     u16          max_width_;
     u16          indent_spaces_;
+    // What `breaks_either_way` found, by all that the answer depends on
+    mutable ankerl::unordered_dense::map<u64, bool> decided_;
 };
 
 } // namespace ghoti::syntax

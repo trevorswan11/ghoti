@@ -714,7 +714,8 @@ auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
     return doc_manager_.concat({
         doc_manager_.group(
             doc_manager_.concat({doc_manager_.join(std::move(alternatives), sep), trailer}),
-            force_break),
+            force_break,
+            true),
         guard_clause,
         doc_manager_.text(arrow),
     });

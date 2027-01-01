@@ -32,7 +32,7 @@ auto doc_manager::group(doc_id child, bool force_break, bool hinted) -> doc_id {
 }
 
 auto doc_manager::prefix_group(doc_id child, bool force_break) -> doc_id {
-    return add<docs::group>(child, force_break, false, true);
+    return add<docs::group>(child, force_break, true, true);
 }
 
 auto doc_manager::hug(doc_id hugged, doc_id expanded) -> doc_id {

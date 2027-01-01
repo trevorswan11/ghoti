@@ -2567,6 +2567,61 @@ TEST_CASE("A line breaks where the rest of it fits, on the first pass") {
     helpers::stays_formatted(formatted, 40);
 }
 
+TEST_CASE("A lone type argument hugs its parentheses only when it can't be whole on a line") {
+    // Whole on a line of its own, in a call and in a type
+    constexpr std::string_view whole{"const a = f(\n"
+                                     "    struct { first: i32, second: i32 },\n"
+                                     ").another_call;\n"
+                                     "const b: Option(\n"
+                                     "    struct { first: i32, second: i32 }\n"
+                                     ") = a_value_of_it;\n"};
+    CHECK(format_source("const a = f(struct { first: i32, second: i32 }).another_call;\n"
+                        "const b: Option(struct { first: i32, second: i32 }) = a_value_of_it;\n",
+                        44) == whole);
+    helpers::stays_formatted(whole, 44);
+
+    constexpr std::string_view hugged{"const a = f(struct {\n"
+                                      "    first: i32,\n"
+                                      "    second: i32,\n"
+                                      "}).another_call;\n"
+                                      "const b: Option(struct {\n"
+                                      "    first: i32,\n"
+                                      "    second: i32,\n"
+                                      "}) = a_value_of_it;\n"};
+    CHECK(format_source("const a = f(struct { first: i32, second: i32 }).another_call;\n"
+                        "const b: Option(struct { first: i32, second: i32 }) = a_value_of_it;\n",
+                        34) == hugged);
+    helpers::stays_formatted(hugged, 34);
+}
+
+TEST_CASE("A list that a later one's break would let stay whole does") {
+    constexpr std::string_view source{
+        "pub const Number = interface : ops.Add(@This())(Output = @This()) + "
+        "ops.Sub(@This())(Output = @This()) + ops.Mul(@This())(Output = @This()) + "
+        "ops(!@implements(bool, Number) and !@implements([]u8, Number))(@This())(Output = "
+        "@This()) + std.cmp.PartialComparable + std.Copy {\n    const ZERO: @This();\n};\n"};
+    for (const u16 width : {u16{100}, u16{80}, u16{60}}) {
+        helpers::stays_formatted(source, width);
+    }
+}
+
+TEST_CASE("An arm's trailing comma doesn't decide how what holds it is laid out") {
+    constexpr std::string_view source{
+        "const a = [_]@TypeOf(@cfgValue([_]u64{ 0x078644FA00000000, 0xFFFFFFFD00000001 }, "
+        "ptr_bits == 9, => 10, _ => 20)){ 1 };\n"};
+    for (const u16 width : {u16{100}, u16{60}, u16{40}}) {
+        helpers::stays_formatted(source, width);
+    }
+}
+
+TEST_CASE("A long run of calls that hug is laid out in no time") {
+    std::string body;
+    for (usize i{0}; i < 60; ++i) { body += "if (a(b())) "; }
+    const auto source{
+        fmt::format("const f = fn(): void {{\n    {}{}(1);\n}};\n", body, std::string(300, 'g'))};
+    CHECK_FALSE(format_source(source, 300).empty());
+}
+
 TEST_CASE("A blank line between fields or variants is kept (#1456)") {
     constexpr std::string_view source{R"(const S = struct {
     level: u32,

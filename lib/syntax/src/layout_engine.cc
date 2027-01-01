@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <limits>
 #include <ostream>
 #include <ranges>
 #include <string_view>
@@ -10,6 +11,7 @@
 
 #include <fmt/ostream.h>
 #include <gsl/span>
+#include <stdx/hash.hh>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
@@ -59,7 +61,7 @@ auto layout_engine::lay_out(layout_state& state,
         ++current_width;
     };
 
-    while (stack.size() > until) {
+    while (stack.size() > until && state.lines < state.stop_after) {
         auto [doc, indent_cols, mode, fill_from, fill_broken, after_content]{stack.back()};
         stack.pop_back();
 
@@ -68,6 +70,7 @@ auto layout_engine::lay_out(layout_state& state,
                 flush_indent();
                 fmt::print(os, "{}", t.text);
                 current_width += static_cast<u32>(display_width(t.text));
+                state.overflows = state.overflows || current_width > max_width_;
             },
             [&](const docs::concat& c) {
                 // Push in reverse order to process children seq
@@ -83,14 +86,6 @@ auto layout_engine::lay_out(layout_state& state,
                     stack.emplace_back(g.child, indent_cols, mode);
                     return;
                 }
-                // Whether `g.child` fits alone and breaking it would change nothing for the better
-                const auto stays_anyway{[&] {
-                    auto width_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
-                    if (!lookahead || !measure(g.child, width_left)) { return false; }
-                    const auto broken{static_cast<i64>(broken_end(state, g.child, indent_cols))};
-                    return breaks_either_way(
-                        stack, width_left, static_cast<i64>(max_width_) - broken);
-                }};
                 // A prefix's group breaks before anything after it that could be whole does
                 const auto fits_here{[&] {
                     if (!g.flat_rest) { return fits(current_width, g.child, stack); }
@@ -99,7 +94,10 @@ auto layout_engine::lay_out(layout_state& state,
                            measure_line(stack, {}, width_left, line_rule::PRINTED) ==
                                line_end::ENDS;
                 }};
-                const bool flat{!g.force_break && (fits_here() || stays_anyway())};
+                const bool flat{
+                    !g.force_break &&
+                    (fits_here() || (lookahead && breaks_either_way(state, doc, indent_cols)))};
+                if (!flat) { state.breaker.emplace(doc); }
                 stack.emplace_back(
                     g.child, indent_cols, flat ? layout_mode::LOCKED : layout_mode::BREAK);
             },
@@ -123,7 +121,10 @@ auto layout_engine::lay_out(layout_state& state,
             [&](docs::align a) {
                 stack.emplace_back(a.child, static_cast<u16>(current_width + a.columns), mode);
             },
-            [&](docs::line_suffix s) { stack.emplace_back(s.child, indent_cols, mode); },
+            [&](docs::line_suffix s) {
+                // A comment after the code is never what makes a line too long
+                if (!state.simulated) { stack.emplace_back(s.child, indent_cols, mode); }
+            },
             [&](docs::verbatim v) {
                 // The source lines carry their own indent
                 pending_cols = 0;
@@ -171,7 +172,7 @@ auto layout_engine::lay_out(layout_state& state,
                     if (!measure(next, flat_left)) { return false; }
                     auto broken_left{static_cast<i64>(max_width_) - static_cast<i64>(inner)};
                     if (!measure(next, broken_left)) { return false; }
-                    if (!breaks_either_way(next_rest, flat_left, broken_left)) { return false; }
+                    if (!overflows_either_way(next_rest, flat_left, broken_left)) { return false; }
 
                     // The next content must stay on the line itself, as a flat group's own do
                     auto from{state};
@@ -248,16 +249,19 @@ auto layout_engine::lay_out(layout_state& state,
                 if (chain && !a.moves_first &&
                     fits_broken(*chain, current_width + 1, inner, stack)) {
                     space();
+                    state.breaker.emplace(doc);
                     stack.emplace_back(chain->broken, indent_cols, layout_mode::FLAT);
                     return;
                 }
                 if (fits(inner, a.value, stack)) {
+                    state.breaker.emplace(doc);
                     break_line(inner);
                     stack.emplace_back(a.value, inner, layout_mode::LOCKED);
                     return;
                 }
                 if (chain && a.moves_first &&
                     fits_broken(*chain, inner, static_cast<u16>(inner + indent_spaces_), stack)) {
+                    state.breaker.emplace(doc);
                     break_line(inner);
                     stack.emplace_back(chain->broken, inner, layout_mode::FLAT);
                     return;
@@ -271,6 +275,7 @@ auto layout_engine::lay_out(layout_state& state,
                 if (mode == layout_mode::LOCKED || fits(current_width, c.plain, stack)) {
                     stack.emplace_back(c.plain, indent_cols, layout_mode::LOCKED);
                 } else if (fits_broken(c, current_width, inner, stack)) {
+                    state.breaker.emplace(doc);
                     stack.emplace_back(c.broken, indent_cols, layout_mode::FLAT);
                 } else {
                     stack.emplace_back(c.plain, indent_cols, mode);
@@ -279,8 +284,16 @@ auto layout_engine::lay_out(layout_state& state,
             [&](docs::hug h) {
                 const auto width_left{static_cast<i64>(max_width_) -
                                       static_cast<i64>(current_width)};
-                const bool first_line_fits{mode == layout_mode::LOCKED ||
-                                           hugs(h, stack, {}, indent_cols, width_left)};
+                // One with nothing to break needs what follows it to fit, whatever breaks there
+                const auto rest_fits{[&] {
+                    return measure_line(stack,
+                                        {{h.hugged, indent_cols, layout_mode::LOCKED}},
+                                        width_left,
+                                        line_rule::GREEDY) != line_end::OVERFLOWS;
+                }};
+                const auto hugged{mode == layout_mode::LOCKED ? stdx::option<bool>{true}
+                                                              : hugs(h, indent_cols, width_left)};
+                const bool first_line_fits{hugged ? *hugged : rest_fits()};
                 stack.emplace_back(first_line_fits ? h.hugged : h.expanded, indent_cols, mode);
                 if (first_line_fits && h.head) {
                     stack.emplace_back(*h.head, indent_cols, layout_mode::LOCKED);
@@ -289,13 +302,72 @@ auto layout_engine::lay_out(layout_state& state,
     }
 }
 
-auto layout_engine::broken_end(const layout_state& state, doc_id child, u16 indent_cols) const
-    -> u32 {
-    auto simulated{state};
-    simulated.stack.emplace_back(child, indent_cols, layout_mode::BREAK);
+auto layout_engine::breaks_either_way(const layout_state& state, doc_id doc, u16 indent_cols) const
+    -> bool {
+    const auto child{doc_manager_[doc].as<docs::group>().child};
+    auto       width_left{static_cast<i64>(max_width_) - static_cast<i64>(state.current_width)};
+    if (!measure(child, width_left)) { return false; }
+
+    // Every group on a line asks this of those after it, which are decided once for where they are
+    stdx::hasher key{static_cast<u64>(doc)};
+    key.combine(state.current_width).combine(indent_cols);
+    for (const auto& command : state.stack) {
+        key.combine(static_cast<u64>(command.doc))
+            .combine(command.indent_cols)
+            .combine(static_cast<u64>(command.mode))
+            .combine(command.fill_from)
+            .combine(command.fill_broken)
+            .combine(command.after_content);
+    }
+    const auto at{key.finalize()};
+    if (const auto known{decided_.find(at)}; known != decided_.end()) { return known->second; }
+
+    // The line after the group, and where on it the group ends
     std::ostream discard{nullptr};
-    lay_out(simulated, state.stack.size(), discard, false);
-    return simulated.current_width;
+    const auto   line_after{[&](layout_mode mode) {
+        auto simulated{state};
+        simulated.simulated  = true;
+        simulated.lines      = 0;
+        simulated.stop_after = std::numeric_limits<u32>::max();
+        simulated.stack.emplace_back(child, indent_cols, mode);
+        lay_out(simulated, state.stack.size(), discard, false);
+        const auto from{static_cast<i64>(max_width_) - static_cast<i64>(simulated.current_width)};
+        simulated.lines      = 0;
+        simulated.stop_after = 1;
+        simulated.overflows  = from < 0;
+        simulated.breaker.reset();
+        lay_out(simulated, 0, discard, true);
+        return std::pair{std::move(simulated), from};
+    }};
+    const auto   flat{line_after(layout_mode::LOCKED).first};
+    const auto [broken, broken_left]{line_after(layout_mode::BREAK)};
+
+    // One in the other is the same place, as the call an argument's parentheses hug is
+    const bool same{flat.breaker == broken.breaker || (flat.breaker && broken.breaker &&
+                                                       (holds(*flat.breaker, *broken.breaker) ||
+                                                        holds(*broken.breaker, *flat.breaker)))};
+    // A line too long as it is stays so unless breaking the group lets the rest of it fit
+    const bool either_way{flat.overflows
+                              ? measure_line(state.stack, {}, broken_left, line_rule::ANY) ==
+                                    line_end::OVERFLOWS
+                              : same};
+    decided_.emplace(at, either_way);
+    return either_way;
+}
+
+auto layout_engine::holds(doc_id outer, doc_id inner) const -> bool {
+    if (outer == inner) { return true; }
+    const auto within{[&](doc_id child) { return holds(child, inner); }};
+    return doc_manager_[outer].visit(
+        [&](const docs::concat& c) { return std::ranges::any_of(c.children, within); },
+        [&](docs::indent i) { return within(i.child); },
+        [&](docs::group g) { return within(g.child); },
+        [&](docs::align a) { return within(a.child); },
+        [&](const docs::fill& f) { return std::ranges::any_of(f.parts, within); },
+        [&](docs::assigned a) { return within(a.value); },
+        [&](const docs::chain& c) { return within(c.plain); },
+        [&](docs::hug h) { return within(h.expanded); },
+        [&](const auto&) { return false; });
 }
 
 auto layout_engine::stays_flat(const layout_state& state, doc_id child, u16 indent_cols) const
@@ -340,9 +412,9 @@ auto layout_engine::fits_all(u32                             current_width,
     return measure_line(rest, {}, remaining, line_rule::PRINTED) != line_end::OVERFLOWS;
 }
 
-auto layout_engine::breaks_either_way(gsl::span<const layout_command> rest,
-                                      i64                             flat_left,
-                                      i64                             broken_left) const -> bool {
+auto layout_engine::overflows_either_way(gsl::span<const layout_command> rest,
+                                         i64                             flat_left,
+                                         i64 broken_left) const -> bool {
     // The rest stays whole once what is before it breaks
     if (measure_line(rest, {}, broken_left, line_rule::PRINTED) == line_end::ENDS) { return false; }
     // Else one of its own groups breaks, or it's too long whatever breaks
@@ -356,11 +428,8 @@ auto layout_engine::resumed_part(const layout_command& command) const -> stdx::o
     return command.after_content ? command.fill_from + 1 : command.fill_from;
 }
 
-auto layout_engine::hugs(const docs::hug&                h,
-                         gsl::span<const layout_command> base,
-                         std::vector<layout_command>     pending,
-                         u16                             indent,
-                         i64                             width_left) const -> bool {
+auto layout_engine::hugs(const docs::hug& h, u16 indent, i64 width_left) const
+    -> stdx::option<bool> {
     if (h.head && !measure(*h.head, width_left)) { return false; }
     const auto stays_whole{[&] {
         // With its comma after it
@@ -377,10 +446,7 @@ auto layout_engine::hugs(const docs::hug&                h,
         width_left = from;
         breaks     = measure_until_break(h.hugged, layout_mode::BREAK, width_left, true);
     }
-    if (breaks) { return *breaks; }
-    // One with nothing to break needs what follows it to fit, whatever breaks there
-    pending.emplace_back(h.hugged, 0, layout_mode::LOCKED);
-    return measure_line(base, std::move(pending), from, line_rule::GREEDY) != line_end::OVERFLOWS;
+    return breaks;
 }
 
 auto layout_engine::measure_line(gsl::span<const layout_command> base,
@@ -512,8 +578,10 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                 return stdx::none;
             },
             [&](docs::hug h) -> stdx::option<line_end> {
-                const bool hugged{rule == line_rule::FLAT || mode == layout_mode::LOCKED ||
-                                  hugs(h, base, pending, indent, width_left)};
+                // With nothing to break, hugged or not is as long until a greedy list may break
+                const bool whole{rule == line_rule::FLAT || mode == layout_mode::LOCKED};
+                const bool hugged{whole ||
+                                  hugs(h, indent, width_left).value_or(rule == line_rule::PRINTED)};
                 push(hugged ? h.hugged : h.expanded, mode);
                 if (hugged && h.head) { push(*h.head, layout_mode::FLAT); }
                 return stdx::none;

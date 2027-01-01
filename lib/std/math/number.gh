@@ -10,9 +10,9 @@ const ops = std.ops;
 /// Every integer and float implements it, but for `u0` and `i1`, which can't hold a 1. Unary `-` and
 /// `%` aren't part of it, since not every number has them, so code that needs one asks with
 /// `std.ops.Neg` or `std.ops.Rem`.
-pub const Number = interface : ops.Add(@This())(Output = @This()) + ops.Sub(@This())(
+pub const Number = interface : ops.Add(@This())(
     Output = @This()
-) + ops.Mul(@This())(
+) + ops.Sub(@This())(Output = @This()) + ops.Mul(@This())(
     Output = @This()
 ) + ops.Div(@This())(Output = @This()) + std.cmp.PartialComparable + std.Copy {
     /// The value that leaves others as they are when added.
