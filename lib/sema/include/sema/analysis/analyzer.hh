@@ -209,6 +209,8 @@ class analyzer {
         const auto restore_depth{gsl::finally([&] { comptime_depth_ = depth; })};
         const auto outer_scratch{std::exchange(scratch_, true)};
         const auto restore_scratch{gsl::finally([&] { scratch_ = outer_scratch; })};
+        const auto outer_targets{std::exchange(scratch_targets_, targets_.size())};
+        const auto restore_targets{gsl::finally([&] { scratch_targets_ = outer_targets; })};
         gir_fn_.emplace(scratch);
         builder_.set_insert_point(scratch, scratch.add_segment());
         return work();
@@ -1476,6 +1478,8 @@ class analyzer {
     // Moves the arm's merge jump from its first segment to the conversion's end if branched
     auto               shift_merge_jump(gir::segment_id arm) -> void;
     [[nodiscard]] auto target_of(ref r) -> target&;
+    // Whether `t` is outside the function no one emits, whose segments nothing there can reach
+    [[nodiscard]] auto leaves_scratch(const target& t) const -> bool;
     // Whether `r` is a loop being unrolled at runtime, which its jumps leave per iteration
     [[nodiscard]] auto unrolls(ref r) const -> bool;
     auto               arrive(target& t, const operand& value, const source& src) -> void;
@@ -2011,6 +2015,8 @@ class analyzer {
     bool unevaluated_{false};
     // Analyzing into a function nothing keeps, whose slots no binding may remember
     bool scratch_{false};
+    // How many of the targets are around that function
+    usize scratch_targets_{0};
     // The rounded values each float match's arms have taken so far, innermost match last
     std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
     // What the arm that each `if comptime` picked gives

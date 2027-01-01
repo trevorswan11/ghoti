@@ -2901,3 +2901,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - **Breaking:** an `impl` may not take a `&mut T` where the interface takes a `&T`, nor give a `&T` where it gives a `&mut T`, and a function value is held to the same. Either let safe code write to a constant
 - **Breaking:** a `&mut ^mut T` no longer converts to a `&mut ^T`, nor does any view that can be written through to one that says less of what it leads to. Storing a read-only pointer through it let safe code write to a constant. A `&^mut T` still converts to a `&^T`
 - Fixed: a local function that calls itself couldn't be given to a `comptime` parameter
+- Fixed: a `break` or `continue` in an `unroll for` whose count isn't known crashed the compiler, as did one in an operand of `@TypeOf` that leaves a block or loop around it
+- Fixed: calling a C-variadic function that returns a type like `comptime_float` crashed the compiler, and is an error now
+- Fixed: an attribute of a generic function whose argument only runtime knows crashed the compiler, and slicing a number at compile time didn't say what was wrong

@@ -657,4 +657,17 @@ TEST_CASE("A function value taken or given by another is held to what it is used
           std::vector{sema::error::TYPE_MISMATCH});
 }
 
+TEST_CASE("A C-variadic function can't be called for what only compile time has") {
+    const std::string_view result{GENERATE(
+        "comptime_float { return 1.5; }", "comptime_float { return; }", "type { return i32; }")};
+    const std::string_view extra{GENERATE("", ", 1, 2")};
+    INFO(result << extra);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const f = fn(n: i32, ...): {}; pub const g = fn(): void {{ _ = f(0{}); }};",
+                    result,
+                    extra))};
+    CHECK(run.codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(fmt::format("{}", run.out().diagnostics).contains("can only run at runtime"));
+}
+
 } // namespace ghoti::tests

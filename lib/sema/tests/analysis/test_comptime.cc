@@ -1423,4 +1423,12 @@ TEST_CASE("An element behind an undefined pointer is undefined") {
     CHECK(run.codes().empty());
 }
 
+TEST_CASE("A compile-time slice of what has no items says so") {
+    const std::string_view value{GENERATE("0[..]", "true[0..1]")};
+    INFO(value);
+    const auto run{helpers::analyze_rejected(fmt::format("pub const x = {};", value))};
+    CHECK(run.codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(fmt::format("{}", run.out().diagnostics).contains("Can only index slices"));
+}
+
 } // namespace ghoti::tests

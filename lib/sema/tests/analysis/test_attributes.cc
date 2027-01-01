@@ -3,6 +3,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/LLVMContext.h>
@@ -216,6 +217,20 @@ TEST_CASE("Anything only test builds compile may use a `@[testing]` function") {
               .empty());
     CHECK(errors(R"(const K = helper(); test { @expect(K == 1); })") ==
           std::vector{error::TESTING_FN_OUTSIDE_TEST});
+}
+
+TEST_CASE("An attribute's argument that only runtime knows is an error, generic function or not") {
+    const std::string_view fn{GENERATE("fn(comptime T: type, a: T): T { return a; }; "
+                                       "pub const g = fn(): i64 { return f(i64, 0); };",
+                                       "fn(a: i32): i32 { return a; };")};
+    INFO(fn);
+    const auto runtime{helpers::analyze_rejected(
+        fmt::format("extern const ask: fn(): i32; @[align(ask())] const f = {}", fn))};
+    CHECK(runtime.codes() == std::vector{sema::error::ILLEGAL_ATTRIBUTE});
+    CHECK(fmt::format("{}", runtime.out().diagnostics).contains("must be known at compile time"));
+
+    const auto sliced{helpers::analyze_rejected(fmt::format("@[align(0[..])] const f = {}", fn))};
+    CHECK(sliced.codes() == std::vector{sema::error::TYPE_MISMATCH});
 }
 
 } // namespace ghoti::tests

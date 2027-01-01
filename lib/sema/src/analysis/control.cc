@@ -121,6 +121,10 @@ auto analyzer::target_of(ref r) -> target& {
     UNREACHABLE("AstGen only breaks to an enclosing block or loop");
 }
 
+auto analyzer::leaves_scratch(const target& t) const -> bool {
+    return std::cmp_less(&t - targets_.data(), scratch_targets_);
+}
+
 auto analyzer::arrive(target& t, const operand& value, const source& src) -> void {
     if (!t.exit) { t.exit = new_segment(); }
 
@@ -633,7 +637,12 @@ auto analyzer::analyze_break(inst_id inst) -> result<operand> {
         return void_value();
     }
 
-    arrive(target_of(d.bin.lhs), value, src);
+    auto& t{target_of(d.bin.lhs)};
+    if (leaves_scratch(t)) {
+        builder_.emit_unreachable();
+        return void_value();
+    }
+    arrive(t, value, src);
     return void_value();
 }
 
@@ -646,7 +655,11 @@ auto analyzer::analyze_repeat(inst_id inst) -> result<operand> {
     }
 
     const auto& t{target_of(operand_ref)};
-    emit_goto(*t.repeat);
+    if (leaves_scratch(t)) {
+        builder_.emit_unreachable();
+    } else {
+        emit_goto(*t.repeat);
+    }
     return void_value();
 }
 

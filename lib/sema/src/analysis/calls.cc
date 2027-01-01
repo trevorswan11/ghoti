@@ -1097,6 +1097,15 @@ auto calls::call_with(instance&            target,
 
     // A return type or parameter holding types, like `Option(type)`, only exists at compile time
     const bool comptime_only{TRY(a_.comp_.settle_comptime_only(target, a_.u_, src))};
+    if (comptime_only && variadic) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'{}' takes C-variadic arguments, so it can only run at runtime, but its "
+                        "signature has types that only exist at compile time",
+                        a_.comp_.callee_name(target)));
+    }
 
     // A call returning `type` always runs at compile time
     if (a_.is_comptime() || comptime_only) {

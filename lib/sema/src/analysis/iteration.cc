@@ -382,9 +382,12 @@ auto iteration::comptime_slice(ref               object_ref,
                                src,
                                sema::error::COMPTIME_EVALUATION_FAILED,
                                "slicing an undefined value at compile time");
-    } else {
+    } else if (type.get_data().is<types::array>() || type.get_data().is<types::slice>() ||
+               types::pointee_of(type)) {
         // An address of storage only the running program has
         return a_.comp_.needs_runtime(a_.u_, src);
+    } else {
+        return unsliceable(type, src);
     }
 
     const auto elem{[&] -> stdx::option<types::type&> {
@@ -1504,11 +1507,10 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         return a_.void_value();
     }
     if (unrolled) {
-        auto ran{[&] {
-            const auto unrolled_guard{a_.unrolling(inst)};
-            return run_for(
-                inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
-        }()};
+        // A body only indexed leaves the loop as its copies do
+        const auto unrolled_guard{a_.unrolling(inst)};
+        auto       ran{
+            run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body)};
         if (ran || !a_.comp_.checking_bounds()) { return ran; }
         index_unrolled(iterables, {.binds = binds, .modifiers = modifiers}, body, src);
         return a_.void_value();
