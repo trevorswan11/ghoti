@@ -1431,6 +1431,19 @@ TEST_CASE("A compile-time slice of what has no items says so") {
     CHECK(fmt::format("{}", run.out().diagnostics).contains("Can only index slices"));
 }
 
+TEST_CASE("An unroll arm stops at the copy that has an error") {
+    const auto codes{helpers::analyze_rejected(R"(
+        const pick = fn(n: u3): i32 {
+            return match (n) {
+                unroll |x| => b: { let wrong: [x]u8 = true; _ = wrong; break :b 0; }
+            };
+        };
+        pub const main = fn(): void { _ = pick(1); };
+    )")
+                         .codes()};
+    CHECK(codes == std::vector{sema::error::TYPE_MISMATCH});
+}
+
 TEST_CASE("An unrolled loop stops at the turn that has an error") {
     const auto codes{helpers::analyze_rejected(R"(
         pub const main = fn(): void {
