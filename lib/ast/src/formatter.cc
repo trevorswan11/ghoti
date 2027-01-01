@@ -382,17 +382,23 @@ auto formatter::before_unopened_close(std::string_view text) -> std::string_view
     syntax::lexer lex{text};
     usize         depth{0};
     for (const auto& token : lex) {
-        // No string or comment is this short, so these are the brackets themselves
-        if (token.slice.empty() || token.slice.size() > 2) { continue; }
-        if (std::string_view{"([{"}.contains(token.slice.back())) {
-            ++depth;
-        } else if (std::string_view{")]}"}.contains(token.slice.front())) {
+        switch (token.type) {
+        case syntax::token_type_t::LPAREN:
+        case syntax::token_type_t::LBRACE:
+        case syntax::token_type_t::LBRACKET:
+        case syntax::token_type_t::AT_LBRACKET: ++depth; break;
+        case syntax::token_type_t::RPAREN:
+        case syntax::token_type_t::RBRACE:
+        case syntax::token_type_t::RBRACKET:    {
             if (depth == 0) {
                 const auto at{static_cast<usize>(token.slice.data() - text.data())};
                 const auto end{text.substr(0, at).find_last_not_of(" \t\r\n")};
                 return stdx::string::substr(text, 0, end + 1);
             }
             --depth;
+            break;
+        }
+        default: break;
         }
     }
     return text;

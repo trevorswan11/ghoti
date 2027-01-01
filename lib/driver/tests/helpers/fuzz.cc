@@ -909,25 +909,36 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
 auto with_affordable_limits(std::string_view source) -> std::string {
     const auto  tokens{tokenize(source)};
     std::string out;
+    const auto  is_blank{[](std::string_view token) {
+        return token.find_first_not_of(" \t\r\n") == std::string_view::npos;
+    }};
     for (usize i{0}; i < tokens.size(); ++i) {
         out += tokens[i];
-        if (!tokens[i].starts_with("@setEval") || i + 1 == tokens.size() || tokens[i + 1] != "(") {
-            continue;
-        }
+        if (!tokens[i].starts_with("@setEval")) { continue; }
+        while (i + 1 < tokens.size() && is_blank(tokens[i + 1])) { out += tokens[++i]; }
+        if (i + 1 == tokens.size() || tokens[i + 1] != "(") { continue; }
 
         // A literal like `0x7f` is several tokens, and only a plain small number is known to do
         out += tokens[++i];
+        std::string written;
         std::string limit;
+        bool        comment{false};
         for (usize depth{0}; i + 1 < tokens.size(); ++i) {
             const auto next{tokens[i + 1]};
-            if (next == ";" || (next == ")" && depth == 0)) { break; }
-            if (next == "(") { ++depth; }
-            if (next == ")") { --depth; }
-            limit += next;
+            // A bracket in a comment closes nothing
+            comment = (comment && !next.contains('\n')) || next.starts_with("//") ||
+                      (next == "/" && i + 2 < tokens.size() && tokens[i + 2].starts_with('/'));
+            if (!comment) {
+                if (next == ";" || (next == ")" && depth == 0)) { break; }
+                if (next == "(") { ++depth; }
+                if (next == ")") { --depth; }
+                if (!is_blank(next)) { limit += next; }
+            }
+            written += next;
         }
         const auto given{string_utils::parse_int<u64>(limit)};
         out += limit.empty() || (given && *given <= MAX_EVAL_LIMIT)
-                   ? limit
+                   ? written
                    : fmt::format("{}", MAX_EVAL_LIMIT);
     }
     return out;

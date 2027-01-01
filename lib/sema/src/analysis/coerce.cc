@@ -562,19 +562,22 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         }
     }
     if (is_poison(from) || is_poison(target)) { return stdx::err{stop::POISON}; }
-    if (types::is_same_unqualified(from, target)) {
+    const bool from_view{types::pointee_of(from) || from.get_kind() == types::type_kind::SLICE};
+    // The callables behind a view that only reads have only to serve as those it asks for
+    const bool reads_as{from_view && from.get_kind() == target.get_kind() && target.is_constant() &&
+                        types::serves_as(from, target)};
+    if (reads_as || types::is_same_unqualified(from, target)) {
         if (types::may_write_more(from, target)) { return stdx::option<operand>{}; }
         // An array's elements may view memory that must stay read-only in the copy
         if (from.get_kind() == types::type_kind::ARRAY && !types::is_assignable(from, target)) {
             return stdx::option<operand>{};
         }
         // A pointer, reference or slice takes the target's qualifiers
-        const bool is_view{types::pointee_of(from) || from.get_kind() == types::type_kind::SLICE};
-        if (const auto value{op.as_opt<gir::value>()}; value && is_view) {
+        if (const auto value{op.as_opt<gir::value>()}; value && from_view) {
             return operand{gir::value{value->data, target}};
         }
         if (const auto known{op.as_opt<ip::index>()};
-            known && is_view && !comp_.constants().is_type(*known)) {
+            known && from_view && !comp_.constants().is_type(*known)) {
             auto data{comp_.constants().value_at(*known).data};
             return operand{comp_.constants().intern(std::move(data), target)};
         }

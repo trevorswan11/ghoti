@@ -1322,4 +1322,15 @@ pub const main = fn(): i32 {
 )");
 }
 
+TEST_CASE("An impl that a probe gave up on is decided anew once it ends") {
+    helpers::expect_accepted(R"(
+const I = interface {};
+impl(comptime n: usize) I for [n]u8 where (n == 0 or @implements([n - 1]u8, I)) {}
+comptime {
+    @assert(!@compiles({ _ = @implements([129]u8, I); }));
+    @assert(@implements([64]u8, I));
+}
+)");
+}
+
 } // namespace ghoti::tests

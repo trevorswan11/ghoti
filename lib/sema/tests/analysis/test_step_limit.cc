@@ -12,6 +12,7 @@
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
 #include "support/diagnostic.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -63,6 +64,8 @@ pub const f = fn(): i32 {
     const auto found{analyzed(1'000, source)};
     REQUIRE(found.errors.size() == 1);
     CHECK(found.errors[0].get_error() == sema::error::COMPTIME_EVALUATION_FAILED);
+    // In `four`, or at the call of it, and not in `Made`
+    CHECK(UNWRAP(found.errors[0].get_span()).start.line >= 7);
 }
 
 TEST_CASE("Without a step limit the same evaluation finishes") {

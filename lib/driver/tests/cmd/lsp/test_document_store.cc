@@ -151,6 +151,30 @@ TEST_CASE("document_store finds references in generic code that nothing instanti
     CHECK(lines_using({0, 23}) == std::vector<usize>{4, 7, 10});
 }
 
+TEST_CASE("document_store follows what an unread call returns, unless that is the call itself") {
+    lsp::document_store         store{std::cerr};
+    const std::filesystem::path path{"test_ds_unread_call.gh"};
+    CHECK(!store
+               .update(path,
+                       "const f = fn(comptime n: usize): f(n) { return .x; };\n"
+                       "const @\"type\" = struct { x: i32 };\n"
+                       "const make = fn(): @\"type\" { let x: i32 = 0; return .{ .x = x }; };\n"
+                       "const unused = fn(comptime U: type): i32 { return make().x; };\n")
+               .empty());
+
+    const auto module{UNWRAP(store.analyze(path))};
+    const auto lines_using{[&](source_location declared) {
+        const auto         found{UNWRAP(lsp::definition_location_at(*module, declared))};
+        std::vector<usize> lines;
+        for (const auto& use : lsp::find_references(store.manager(), found)) {
+            lines.emplace_back(use.span.start.line);
+        }
+        return lines;
+    }};
+    CHECK(lines_using({1, 25}) == std::vector<usize>{2, 3});
+    CHECK(lines_using({2, 33}) == std::vector<usize>{2});
+}
+
 TEST_CASE("document_store resolves a test's subject to the declaration it names") {
     lsp::document_store         store{std::cerr};
     const std::filesystem::path path{"test_ds_test_subject.gh"};

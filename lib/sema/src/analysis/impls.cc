@@ -2598,6 +2598,17 @@ auto comp::impls::match_impl(const impl_entry&          entry,
     // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
     // inside `C`, which doesn't count the impl still being matched
     c_.impl_matches_.emplace(key, stdx::none);
+    const auto matched{match_anew(entry, target, wanted)};
+    if (!matched && c_.drops_errors()) { c_.impl_matches_.erase(key); }
+    return matched;
+}
+
+auto comp::impls::match_anew(const impl_entry&          entry,
+                             types::type&               target,
+                             stdx::option<types::type&> wanted)
+    -> result<stdx::option<impl_instance&>> {
+    const impl_key key{
+        .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
     c_.matching_targets_.emplace_back(&target);
     const auto matched{gsl::finally([&] { c_.matching_targets_.pop_back(); })};
     const auto params{TRY(impl_params_for(entry, target, wanted))};
@@ -2659,6 +2670,21 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
 
     // Its `where` clause may ask for this type's impls again, which don't count it until it holds
     c_.impl_instances_.emplace(key, stdx::none);
+    const auto holds{decide_holds(matched)};
+    if (!holds) {
+        // An error that is dropped leaves nothing decided, so the next to ask asks anew
+        if (c_.drops_errors()) { c_.impl_instances_.erase(key); }
+        return holds;
+    }
+    if (!*holds) { return false; }
+    c_.impl_instances_.insert_or_assign(key, matched);
+    if (c_.opts_.index) { note_applied_impl(entry, target); }
+    return true;
+}
+
+auto comp::impls::decide_holds(impl_instance& matched) -> result<bool> {
+    const auto& entry{*matched.entry};
+    auto&       target{*matched.target};
 
     // An instance the impl's `where` clause doesn't hold for isn't given the impl
     if (const auto wheres{impl_where(*entry.owner->uir, entry.inst)}; !wheres.empty()) {
@@ -2699,8 +2725,6 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
     if (!matched.params.empty() && !c_.checking_bounds()) {
         comp::bounded_bodies{c_}.note_bounded_impl(entry);
     }
-    c_.impl_instances_.insert_or_assign(key, matched);
-    if (c_.opts_.index) { note_applied_impl(entry, target); }
     return true;
 }
 

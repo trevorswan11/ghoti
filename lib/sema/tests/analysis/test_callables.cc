@@ -732,4 +732,30 @@ TEST_CASE("A callable's pointer keeps its alignment in the function that gives i
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A view of callables that only reads converts to one of callables that are given more") {
+    const auto program{[](std::string_view view, std::string_view has, std::string_view wants) {
+        return fmt::format(R"(
+        pub const use = fn(fs: {0}fn(x: {1}i32): void): void {{
+            let gs: {0}fn(x: {2}i32): void = fs;
+            _ = gs;
+        }};
+    )",
+                           view,
+                           has,
+                           wants);
+    }};
+    const auto view{GENERATE(as<std::string_view>{}, "[]", "&", "&^", "^^", "[]^")};
+    CAPTURE(view);
+    helpers::expect_accepted(program(view, "&", "&mut "));
+    CHECK(helpers::raised(program(view, "&mut ", "&"), sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(program("[]mut ", "&", "&mut "), sema::error::TYPE_MISMATCH));
+    // So does one known at compile time
+    helpers::expect_accepted(R"(
+        const read = fn(x: &i32): void { _ = x; };
+        const ALL: []fn(x: &i32): void = &.{ read, read };
+        const ASKED: []fn(x: &mut i32): void = ALL;
+        pub const main = fn(): void { let mut n: i32 = 1; ASKED[1](&mut n); };
+    )");
+}
+
 } // namespace ghoti::tests

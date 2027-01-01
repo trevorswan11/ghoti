@@ -357,6 +357,11 @@ class impls {
     auto check_held(types::type&                                   target,
                     stdx::option<types::type&>                     iface,
                     gsl::span<const gsl::not_null<impl_instance*>> held) -> void;
+    // `match_impl` and `impl_holds` with nothing known yet
+    [[nodiscard]] auto
+    match_anew(const impl_entry& entry, types::type& target, stdx::option<types::type&> wanted)
+        -> result<stdx::option<impl_instance&>>;
+    [[nodiscard]] auto decide_holds(impl_instance& matched) -> result<bool>;
     // Whether a group's impls or its interface could give a member `name`
     [[nodiscard]] auto group_names(const impl_group& group, std::string_view name) -> bool;
 

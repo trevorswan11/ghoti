@@ -605,6 +605,10 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
     if (src_kind == dest_kind) {
         if (is_numeric(src_kind)) { return is_same_unqualified(src, dest); }
         if (may_write_more(src, dest)) { return false; }
+        // The callables behind a view that only reads have only to serve as those it asks for
+        const bool is_view{src_kind == type_kind::POINTER || src_kind == type_kind::REFERENCE ||
+                           src_kind == type_kind::SLICE};
+        if (is_view && dest.is_constant() && serves_as(src, dest)) { return true; }
         switch (src_kind) {
         case type_kind::BOOL:
         case type_kind::VOID_:

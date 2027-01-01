@@ -1807,6 +1807,21 @@ TEST_CASE("formatter keeps a region up to the bracket that closes what holds it"
     round_trips(body);
 }
 
+TEST_CASE("formatter reads no bracket in a comment or a string of a region") {
+    for (const std::string_view held : {"//}", "//)", "// ]"}) {
+        const auto source{fmt::format("// ghoti fmt: off\n{}\nconst  a = 1;\n", held)};
+        CHECK(format_source(source) == source);
+    }
+    constexpr std::string_view text{"const S = struct {\n"
+                                    "    // ghoti fmt: off\n"
+                                    "    const  CLOSE =\n"
+                                    "        \\\\}\n"
+                                    "    ;\n"
+                                    "    const  B = 2;\n"
+                                    "};\n"};
+    CHECK(format_source(text) == text);
+}
+
 TEST_CASE("formatter treats fmt off markers that aren't on their own line as comments") {
     CHECK(format_source("const  a = 1; // ghoti fmt: off\nconst  b = 2;\n") ==
           "const a = 1; // ghoti fmt: off\nconst b = 2;\n");

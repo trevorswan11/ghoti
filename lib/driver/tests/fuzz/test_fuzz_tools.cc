@@ -125,6 +125,12 @@ TEST_CASE("A case asks for no more compile-time work than it has time for") {
           "@setEvalUnrollLimit(10000); x = 4294967296;");
     CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit( 99999999999999999999 )") ==
           "@setEvalUnrollLimit(10000)");
+    CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit ( 99999 );") ==
+          "@setEvalUnrollLimit (10000);");
+    CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit(99999 // )\n); f();") ==
+          "@setEvalUnrollLimit(10000); f();");
+    CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit(5 // )\n); f();") ==
+          "@setEvalUnrollLimit(5 // )\n); f();");
     // So does one written in parts, or that only the compiler could work out
     for (const auto* limit : {"0x7fffffff", "4_294_967_296", "1 << 31", "@as(u32, 99999)", "N"}) {
         CAPTURE(limit);

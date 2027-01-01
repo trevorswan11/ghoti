@@ -22,6 +22,7 @@
 #include "module/module.hh"
 #include "module/sema/index.hh"
 #include "support/diagnostic.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::sema {
 
@@ -194,11 +195,16 @@ class unread_names {
         const auto  fn{decl && decl->value ? owner.ast.get_as_opt<ast::function_expr>(*decl->value)
                                            : stdx::none};
         if (!fn) { return stdx::none; }
-        if (const auto type{owner.ast.get_as_opt<ast::identifier_expr>(fn->explicit_return_type)};
-            type && type->name == "type") {
+        if (fn->explicit_return_type.get_token_type() == syntax::token_type_t::TYPE_TYPE) {
             return name_space{.owner = &owner, .type = declared};
         }
-        return space_named(owner, fn->explicit_return_type);
+
+        // The type may call the function itself, which says nothing of what it gives
+        const place at{.owner = &owner, .name = callee->name.get_index()};
+        if (!visiting_.insert(at).second) { return stdx::none; }
+        const auto space{space_named(owner, fn->explicit_return_type)};
+        visiting_.erase(at);
+        return space;
     }
 
     // The declaration `expr` names, through any aliases of it
