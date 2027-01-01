@@ -114,12 +114,20 @@ class compilation {
         usize        broken_impls;
         usize        failed_checks;
         bool         runtime_site;
+        bool         step_limit_reported;
         u32          outer_allocs;
         compilation& owner;
 
         speculation(compilation& comp) noexcept;
         ~speculation();
         MAKE_PINNED(speculation);
+    };
+
+    // How much was reported before an arm that never runs, whose value errors are dropped
+    struct report_mark {
+        usize diagnostics;
+        usize reports;
+        bool  step_limit_reported;
     };
 
     // What one `@compiles` or `@compileErrors` block changed, put back once it is answered
@@ -797,7 +805,6 @@ class compilation {
     auto note_differs_at_runtime() -> void {
         for (auto& frame : calls_) { frame.differs_at_runtime = true; }
     }
-    // Drops the value errors reported since `from`, which an arm that never runs can't have
     [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
     // Takes back what was reported since `s`, giving the text of a `@compileError` if that is all
     [[nodiscard]] auto take_compile_error(const speculation& s) -> stdx::option<std::string>;
@@ -822,7 +829,13 @@ class compilation {
         bodies_.emplace_back(&fn);
         return gsl::finally([this] { bodies_.pop_back(); });
     }
-    auto drop_value_errors(usize from) -> bool;
+    [[nodiscard]] auto mark_reports() const noexcept -> report_mark {
+        return {.diagnostics         = diagnostics_.size(),
+                .reports             = reports_,
+                .step_limit_reported = step_limit_reported_};
+    }
+    // Drops the value errors reported since `from`, which an arm that never runs can't have
+    auto drop_value_errors(const report_mark& from) -> bool;
     // Whether `code` is reported at `src` by a diagnostic with no note reading `unless_noted`
     [[nodiscard]] auto reported_at(const unit&      u,
                                    const source&    src,

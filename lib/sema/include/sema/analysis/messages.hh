@@ -14,6 +14,8 @@ namespace ghoti::sema::analysis::messages {
 
 constexpr std::string_view MUTABLE_TYPE_BINDING{
     "a 'type' value cannot be stored in a 'let' or 'let mut' binding; use 'const' instead"};
+constexpr std::string_view METHOD_WITHOUT_BODY{
+    "A method needs a body; only interface methods may omit it"};
 constexpr std::string_view MUTABLE_ADDRESS_OF_IMMUTABLE{
     "Cannot take a mutable address of an immutable value"};
 constexpr std::string_view MUTABLE_ADDRESS_OF_ELEMENT{

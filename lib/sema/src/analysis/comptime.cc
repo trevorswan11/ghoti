@@ -267,6 +267,7 @@ compilation::speculation::speculation(compilation& comp) noexcept
       memo{comp.memo_.size()}, failed_decls{comp.failed_decls_.size()},
       failed_types{comp.failed_types_.size()}, broken_impls{comp.broken_order_.size()},
       failed_checks{comp.failed_checks_.size()}, runtime_site{comp.runtime_site_.has_value()},
+      step_limit_reported{comp.step_limit_reported_},
       outer_allocs{std::exchange(comp.speculation_allocs_, comp.alloc_count())}, owner{comp} {
     ++comp.speculating_;
 }
@@ -301,8 +302,8 @@ auto compilation::enter_return_type(const instance_key& key, const unit& u, cons
     return {};
 }
 
-auto compilation::drop_value_errors(usize from) -> bool {
-    const auto rest{diagnostics_.split_off(from)};
+auto compilation::drop_value_errors(const report_mark& from) -> bool {
+    const auto rest{diagnostics_.split_off(from.diagnostics)};
     bool       dropped{false};
     for (const auto& d : rest) {
         const auto e{d.get_error()};
@@ -313,8 +314,13 @@ auto compilation::drop_value_errors(usize from) -> bool {
             dropped = true;
         }
     }
+    if (!dropped) { return false; }
 
-    return dropped;
+    // With nothing else wrong the code around the arm is checked as if it had reported nothing
+    if (diagnostics_.size() == from.diagnostics) { reports_ = from.reports; }
+    // Passing the step limit is one of them, which the next evaluation reports
+    step_limit_reported_ = from.step_limit_reported;
+    return true;
 }
 
 auto compilation::errors_since(const speculation& s) const -> std::vector<sema::error> {
@@ -407,7 +413,8 @@ auto compilation::reported_at(const unit&      u,
 
 auto compilation::abandon(const speculation& s) -> void {
     DISCARD(diagnostics_.split_off(s.diagnostics));
-    reports_ = s.reports;
+    reports_             = s.reports;
+    step_limit_reported_ = s.step_limit_reported;
     DISCARD(logs_.split_off(s.logs));
 
     // A call that failed here lost its error with the diagnostics, so its next use runs it again

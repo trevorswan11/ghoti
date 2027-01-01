@@ -353,6 +353,10 @@ class impls {
     // The impls of one group that hold for `target`, most specific only
     [[nodiscard]] auto settle_impls(types::type& target, impl_group& group)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // Checks the impls that hold for `target`, again later when the errors are dropped
+    auto check_held(types::type&                                   target,
+                    stdx::option<types::type&>                     iface,
+                    gsl::span<const gsl::not_null<impl_instance*>> held) -> void;
     // Whether a group's impls or its interface could give a member `name`
     [[nodiscard]] auto group_names(const impl_group& group, std::string_view name) -> bool;
 

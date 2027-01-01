@@ -2914,3 +2914,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `@compiles` and `@compileErrors` checked only part of a function that reads `@returnAddress()`, as one that allocates does, and could miss its errors
 - Fixed: code that a condition known at compile time skips, as in `if (false) { let b: Box(u8) = make(); }`, couldn't name a type that nothing else in the program makes, with "expected a type, found a value of type 'type'"
 - Fixed: a generic function given to a `dyn Fn(): T` with too few parameters for it crashed the compiler
+- Fixed: an impl like `impl(E: type) From(E) for Code {}` that lacks a method of its interface, writes it with no body or gives it another signature was reported only where that method was called by name, and a `?` that needed its `from` crashed the compiler
+- Fixed: a function with an arm that a known condition skips, whose value the compiler could tell is out of range, as in `if (false) { let y = @as(u8, 300); }`, was accepted with a `return` missing elsewhere in it

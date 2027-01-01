@@ -907,20 +907,28 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
 }
 
 auto with_affordable_limits(std::string_view source) -> std::string {
-    std::string      out;
-    std::string_view limit;
-    for (const auto token : tokenize(source)) {
-        if (token.starts_with("@setEval")) {
-            limit = token;
-        } else if (token == ")" || token == ";") {
-            limit = {};
-        } else if (!limit.empty() && is_number(token) &&
-                   string_utils::parse_int<u64>(token).value_or(MAX_EVAL_LIMIT + 1) >
-                       MAX_EVAL_LIMIT) {
-            out += fmt::format("{}", MAX_EVAL_LIMIT);
+    const auto  tokens{tokenize(source)};
+    std::string out;
+    for (usize i{0}; i < tokens.size(); ++i) {
+        out += tokens[i];
+        if (!tokens[i].starts_with("@setEval") || i + 1 == tokens.size() || tokens[i + 1] != "(") {
             continue;
         }
-        out += token;
+
+        // A literal like `0x7f` is several tokens, and only a plain small number is known to do
+        out += tokens[++i];
+        std::string limit;
+        for (usize depth{0}; i + 1 < tokens.size(); ++i) {
+            const auto next{tokens[i + 1]};
+            if (next == ";" || (next == ")" && depth == 0)) { break; }
+            if (next == "(") { ++depth; }
+            if (next == ")") { --depth; }
+            limit += next;
+        }
+        const auto given{string_utils::parse_int<u64>(limit)};
+        out += limit.empty() || (given && *given <= MAX_EVAL_LIMIT)
+                   ? limit
+                   : fmt::format("{}", MAX_EVAL_LIMIT);
     }
     return out;
 }

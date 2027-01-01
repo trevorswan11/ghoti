@@ -618,7 +618,7 @@ auto compilation::declare_function(const unit&           u,
         return report(u,
                       src,
                       sema::error::FUNCTION_DECLARATION_MISSING_BODY,
-                      "A method needs a body; only interface methods may omit it");
+                      std::string{messages::METHOD_WITHOUT_BODY});
     }
 
     // A bodyless literal written as a value is the function type it spells

@@ -3,6 +3,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "helpers/sema.hh"
@@ -183,6 +184,22 @@ comptime {
 }
 pub const main = fn(): i32 { return 0; };
 )");
+}
+
+TEST_CASE("A derive of an interface that requires a negative impl asks for one") {
+    constexpr std::string_view interfaces{R"(
+const J = interface { const j = fn(&self): i32; };
+const K = interface: !J { const k = fn(&self): i32 { return 4; }; };
+const I = interface: K { const i = fn(&self): i32 { return 3; }; };
+@[derive(I)] const S = struct {};
+pub const main = fn(): i32 { let s: S = .{}; return s.i() + s.k(); };
+)"};
+    const auto source{[&](std::string_view impl) { return fmt::format("{}{}", interfaces, impl); }};
+
+    helpers::expect_accepted(source("impl !J for S {}"));
+    CHECK(helpers::raised(source(""), error::MISSING_REQUIRED_IMPL));
+    CHECK(helpers::raised(source("impl J for S { const j = fn(&self): i32 { return 1; }; }"),
+                          error::MISSING_REQUIRED_IMPL));
 }
 
 TEST_CASE("A bound a negative impl rules out points at that impl") {

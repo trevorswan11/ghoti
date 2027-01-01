@@ -1484,7 +1484,15 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         matched.order.emplace_back(found.raw());
     }
 
-    // A derive brings along every interface its interface requires
+    // A derive brings along every interface its interface requires, but nothing gives a `!I`
+    const auto bring_along{
+        [&](nominal& iface, std::vector<gsl::not_null<types::type*>>& required) -> void {
+            for (const auto& more : comp::conformance{c_}.requirements_for(iface, target)) {
+                if (types::negated_interface(*more.type)) { continue; }
+                const gsl::not_null next{&types::bound_interface(*more.type)};
+                if (!std::ranges::contains(required, next)) { required.emplace_back(next); }
+            }
+        }};
     for (usize i{0}; i < matched.among + own.size(); ++i) {
         const auto& entry{entry_at(i)};
         if (!c_.derived_matches_.contains(impl_key{.entry = &entry, .target = &target})) {
@@ -1493,19 +1501,10 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         const auto iface{TRY(impl_interface(entry, {}, target))};
         if (!iface) { continue; }
         std::vector<gsl::not_null<types::type*>> required;
-        if (const auto n{c_.nominal_of(*iface)}) {
-            for (const auto& more : comp::conformance{c_}.requirements_for(*n, target)) {
-                required.emplace_back(&types::bound_interface(*more.type));
-            }
-        }
+        if (const auto n{c_.nominal_of(*iface)}) { bring_along(*n, required); }
         for (usize k{0}; k < required.size(); ++k) {
             auto& wanted{*required[k]};
-            if (const auto n{c_.nominal_of(wanted)}) {
-                for (const auto& more : comp::conformance{c_}.requirements_for(*n, target)) {
-                    const gsl::not_null next{&types::bound_interface(*more.type)};
-                    if (!std::ranges::contains(required, next)) { required.emplace_back(next); }
-                }
-            }
+            if (const auto n{c_.nominal_of(wanted)}) { bring_along(*n, required); }
             group_of(wanted).derives.emplace_back(&entry);
         }
     }
@@ -1545,20 +1544,12 @@ auto comp::impls::own_derives(types::type& target)
 
 auto comp::impls::settle_impls(types::type& target, impl_group& group)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    const auto check{[&](gsl::span<const gsl::not_null<impl_instance*>> found) {
-        const auto before{c_.diagnostics_.size()};
-        comp::conformance{c_}.check_impls(target, group.interface, found);
-        if (c_.speculating() && c_.diagnostics_.size() != before) {
-            c_.failed_checks_.emplace_back<impl_group_key>(
-                {.target = &target, .interface = group.interface});
-        }
-    }};
     if (group.settled) {
         const impl_group_key key{.target = &target, .interface = group.interface};
         if (!c_.dropped_checks_.empty() && c_.dropped_checks_.erase(key) != 0) {
             auto found{group.held};
             if (group.denied) { found.emplace_back(group.denied.get()); }
-            check(found);
+            check_held(target, group.interface, found);
         }
         return group.held;
     }
@@ -1621,11 +1612,21 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
     if (denied) { held.clear(); }
     if (nested) { return held; }
 
-    if (!found.empty()) { check(found); }
+    if (!found.empty()) { check_held(target, group.interface, found); }
     group.held    = held;
     group.denied  = denied;
     group.settled = true;
     return held;
+}
+
+auto comp::impls::check_held(types::type&                                   target,
+                             stdx::option<types::type&>                     iface,
+                             gsl::span<const gsl::not_null<impl_instance*>> held) -> void {
+    const auto before{c_.diagnostics_.size()};
+    comp::conformance{c_}.check_impls(target, iface, held);
+    if (c_.speculating() && c_.diagnostics_.size() != before) {
+        c_.failed_checks_.emplace_back<impl_group_key>({.target = &target, .interface = iface});
+    }
 }
 
 auto comp::impls::yield_to_own(types::type&                                target,
@@ -1786,7 +1787,9 @@ auto comp::impls::interface_bound_impl(types::type& target, types::type& iface)
         const bool beaten{std::ranges::any_of(found, [&](const auto other) {
             return other != applied && c_.more_specific(*other->entry, *applied->entry);
         })};
-        if (!beaten) { return stdx::option<impl_instance&>{*applied}; }
+        if (beaten) { continue; }
+        check_held(target, iface, {&applied, 1});
+        return stdx::option<impl_instance&>{*applied};
     }
     return stdx::option<impl_instance&>{};
 }

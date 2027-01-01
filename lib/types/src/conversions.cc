@@ -507,8 +507,26 @@ auto serves_as(const type& from, const type& to) noexcept -> bool {
     if (p_from && p_to && !p_from->to_fn_slot && !p_to->to_fn_slot &&
         p_from->underlying.get_kind() == type_kind::FUNCTION &&
         p_to->underlying.get_kind() == type_kind::FUNCTION) {
-        return (!from.is_constant() || to.is_constant()) &&
+        return (!from.is_constant() || to.is_constant()) && p_from->alignment == p_to->alignment &&
                serves_as(p_from->underlying, p_to->underlying);
+    }
+
+    // A view that only reads can't replace the callable it leads to, which has only to serve
+    if (to.is_constant() && !to.is_poly() && from.get_kind() == to.get_kind()) {
+        const auto r_from{from.get_data().as_opt<types::reference>()};
+        const auto r_to{to.get_data().as_opt<types::reference>()};
+        if (r_from && r_to) { return serves_as(r_from->underlying, r_to->underlying); }
+        if (p_from && p_to) {
+            return p_from->alignment == p_to->alignment && p_from->to_fn_slot == p_to->to_fn_slot &&
+                   serves_as(p_from->underlying, p_to->underlying);
+        }
+        const auto s_from{from.get_data().as_opt<types::slice>()};
+        const auto s_to{to.get_data().as_opt<types::slice>()};
+        if (s_from && s_to) {
+            return s_from->null_terminated == s_to->null_terminated &&
+                   s_from->alignment == s_to->alignment &&
+                   serves_as(s_from->underlying, s_to->underlying);
+        }
     }
     return is_same_unqualified(from, to) && !gains_access(from, to, {}, false);
 }

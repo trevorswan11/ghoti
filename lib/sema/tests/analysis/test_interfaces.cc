@@ -193,6 +193,59 @@ TEST_CASE("a body function meeting a requirement is checked against it (#882)") 
                           sema::error::IMPL_SIGNATURE_MISMATCH));
 }
 
+TEST_CASE("an impl whose parameters only its interface fixes has to meet it") {
+    const auto source{[](std::string_view body) {
+        return fmt::format(R"(
+const Shape = fn(comptime T: type): type {{
+    return interface {{ const area = fn(&self, t: T): i32; }};
+}};
+const Code = struct {{ x: i32 }};
+impl(E: type) Shape(E) for Code {{ {} }}
+const use = fn(comptime X: type, x: &X): i32 where X: Shape(i32) {{ return x.area(1i32); }};
+pub const main = fn(): i32 {{ let c: Code = .{{ .x = 1 }}; return use(Code, &c); }};
+)",
+                           body);
+    }};
+    helpers::expect_accepted(
+        source("const area = fn(&self, t: E): i32 { _ = t; return self.x; };"));
+    CHECK(helpers::raised(source(""), sema::error::MISSING_IMPL_METHOD));
+    CHECK(helpers::raised(source("const area = fn(&self): i32 { return self.x; };"),
+                          sema::error::IMPL_SIGNATURE_MISMATCH));
+}
+
+TEST_CASE("an impl's method with no `self` needs a body as any other") {
+    const auto impl{
+        GENERATE(as<std::string_view>{},
+                 "impl builtin.From(i32) for Code { const from = fn(e: i32): Code; }",
+                 "impl(E: type) builtin.From(E) for Code { const from = fn(e: E): Code; }")};
+    CAPTURE(impl);
+    CHECK(helpers::raised(fmt::format(R"(
+const Code = struct {{}};
+{}
+const fails = fn(): builtin.Result(i32, i32) {{ return .err(1); }};
+pub const each = fn(): builtin.Result(i32, Code) {{ return fails()?; }};
+)",
+                                      impl),
+                          sema::error::FUNCTION_DECLARATION_MISSING_BODY));
+}
+
+TEST_CASE("`?` through an impl of `From` that lacks `from` is an error") {
+    const auto impl{
+        GENERATE(as<std::string_view>{},
+                 "impl builtin.From(High) for Code {}",
+                 "impl(E: type) builtin.From(E) for Code {}",
+                 "impl(E: type) builtin.From(E) for Code where (@typeInfo(E) == .enum) {}")};
+    CAPTURE(impl);
+    CHECK(helpers::raised(fmt::format(R"(
+const Code = struct {{}};
+const High = enum {{ c }};
+const high = fn(): builtin.Result(i32, High) {{ return .err(.c); }};
+pub const each = fn(): builtin.Result(i32, Code) {{ return high()?; }};
+{})",
+                                      impl),
+                          sema::error::MISSING_IMPL_METHOD));
+}
+
 TEST_CASE("only a function in the type's body meets a requirement (#882)") {
     CHECK(helpers::raised(R"(
         const W = interface { pub const size = fn(&self): usize; };

@@ -1,6 +1,7 @@
 #include <string_view>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -516,6 +517,30 @@ TEST_CASE("A copy of a move-only value is reported beside a match on several val
         "    return match (.{ k, items.len }) { .{ 0, _ } => own.n, .{ _, _ } => 0 };"
         "};",
         error::MOVE_ONLY_COPY));
+}
+
+TEST_CASE("An error dropped in an arm that never runs leaves the checks of the rest") {
+    const auto skipped{GENERATE(as<std::string_view>{},
+                                "if (false) { let y: u8 = @as(u8, 300); _ = y; }",
+                                "let r: i32 = match (true) { true => n, false => @as(u8, 300), }; "
+                                "_ = r;")};
+    CAPTURE(skipped);
+    const auto program{[&](std::string_view rest) {
+        return fmt::format(R"(
+        @[move_only] const M = struct {{ x: i32 }};
+        const take = fn(m: M): void {{ _ = m; }};
+        pub const f = fn(n: i32): i32 {{
+            {}
+            {}
+        }};
+    )",
+                           skipped,
+                           rest);
+    }};
+    helpers::expect_accepted(program("let x: M = .{ .x = 1 }; take(move x); return n;"));
+    CHECK(helpers::raised(program("let x: M = .{ .x = 1 }; take(move x); take(move x); return n;"),
+                          sema::error::READ_OF_UNDEFINED));
+    CHECK(helpers::raised(program("if (n > 3) { return 1; }"), sema::error::RETURN_TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

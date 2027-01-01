@@ -31,6 +31,7 @@
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/instance.hh"
+#include "sema/analysis/messages.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
@@ -1182,11 +1183,14 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     const auto  written{
         [&](std::string_view name) { return comp::impls::written_in(*applied.entry, name); }};
 
-    // A derive brings the impls its interface requires along, but not what they bind
+    // A derive brings the impls its interface requires along, but not what they bind, nor a `!J`
     const bool derived{is_derived(*applied.entry)};
     if (applied.interface) {
         for (const auto& required : required_of(*iface, *applied.target, true).found) {
-            if (derived && required.type->get_kind() != types::type_kind::BOUND) { continue; }
+            const bool denies{types::negated_interface(*required.type).has_value()};
+            if (derived && !denies && required.type->get_kind() != types::type_kind::BOUND) {
+                continue;
+            }
             // `J(Name = T)` asks for an impl of `J`, and then for what it binds
             auto&      wanted{types::bound_interface(*required.type)};
             const auto impls{c_.impls_of(*applied.target, wanted)};
@@ -1197,7 +1201,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                 fmt::format("`{}` requires `{}` here",
                                             iface_name,
                                             c_.ctx_.type_display_name(*required.type)))};
-            if (impls->empty() && derived) { continue; }
+            if (impls->empty() && derived && !denies) { continue; }
             if (!impls->empty()) {
                 const auto unmet{unmet_binding(*applied.target, *required.type)};
                 if (!unmet || !*unmet) { continue; }
@@ -1301,6 +1305,14 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         const auto& d{mm.decl_at(own ? own->decl : *written_decl)};
         const auto  func{declared_func(mm, d)};
         if (!func) { continue; }
+        // One with no `self` would be a constant that holds the function type it spells
+        if (is_bodyless(mm, *func)) {
+            DISCARD(c_.report(mu,
+                              mm.src_of(*func),
+                              sema::error::FUNCTION_DECLARATION_MISSING_BODY,
+                              std::string{messages::METHOD_WITHOUT_BODY}));
+            continue;
+        }
         const source method_src{*d.node};
         auto         wrong{shape_misfit(*iface, method, mm, *func)};
         if (!wrong) {

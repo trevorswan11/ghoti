@@ -701,4 +701,35 @@ TEST_CASE("A closure's signature can't call one that captures a runtime value") 
                           sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
 }
 
+TEST_CASE("A callable behind a view that only reads has only to serve as the one asked for") {
+    const auto program{[](std::string_view view, std::string_view has, std::string_view wants) {
+        return fmt::format(R"(
+        const call = fn(cb: {0}^fn(x: {1}i32): void): void {{ _ = cb; }};
+        pub const main = fn(): void {{
+            let f: fn(cb: {0}^fn(x: {2}i32): void): void = call;
+            _ = f;
+        }};
+    )",
+                           view,
+                           has,
+                           wants);
+    }};
+    const auto view{GENERATE(as<std::string_view>{}, "&", "^", "[]", "&&")};
+    CAPTURE(view);
+    helpers::expect_accepted(program(view, "&mut ", "&"));
+    CHECK(helpers::raised(program(view, "&", "&mut "), sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(program("&mut ", "&mut ", "&"), sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("A callable's pointer keeps its alignment in the function that gives it") {
+    CHECK(helpers::raised(R"(
+        const same = fn(p: ^align(1) fn(): void): ^align(1) fn(): void { return p; };
+        pub const main = fn(): void {
+            let f: fn(p: ^align(1) fn(): void): ^align(16) fn(): void = same;
+            _ = f;
+        };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

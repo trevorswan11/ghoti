@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
@@ -123,7 +124,13 @@ TEST_CASE("A case asks for no more compile-time work than it has time for") {
     CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit(4294967296); x = 4294967296;") ==
           "@setEvalUnrollLimit(10000); x = 4294967296;");
     CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit( 99999999999999999999 )") ==
-          "@setEvalUnrollLimit( 10000 )");
+          "@setEvalUnrollLimit(10000)");
+    // So does one written in parts, or that only the compiler could work out
+    for (const auto* limit : {"0x7fffffff", "4_294_967_296", "1 << 31", "@as(u32, 99999)", "N"}) {
+        CAPTURE(limit);
+        CHECK(fuzz::with_affordable_limits(fmt::format("@setEvalUnrollLimit({}); f();", limit)) ==
+              "@setEvalUnrollLimit(10000); f();");
+    }
     CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit(5000);") ==
           "@setEvalUnrollLimit(5000);");
 }

@@ -432,13 +432,12 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
           std::tuple{else_seg, else_body, !known.value_or(false)}}) {
         // The arm a known condition skips keeps its type errors, but no value it would compute
         switch_to(seg);
-        const auto reported{comp_.diagnostic_count()};
-        const auto opened{gir_fn_->segment_count()};
         const bool skipped{known && !taken};
+        auto       before{enter_skipped_arm()};
         untaken_ += skipped ? 1 : 0;
         const auto analyzed{analyze_body(body)};
         untaken_ -= skipped ? 1 : 0;
-        if (skipped && drop_skipped_errors(reported, opened)) { continue; }
+        if (skipped && drop_skipped_errors(std::move(before))) { continue; }
 
         const auto out{TRY(analyzed)};
         if (out.yielded && !terminated()) {
@@ -454,11 +453,19 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     return finish_merge(arrivals, merge, src);
 }
 
-auto analyzer::drop_skipped_errors(usize reported, usize opened) -> bool {
-    if (!comp_.drop_value_errors(reported)) { return false; }
+auto analyzer::enter_skipped_arm() const -> skipped_arm {
+    return {
+        .reports = comp_.mark_reports(), .segments = gir_fn_->segment_count(), .failed = failed_};
+}
+
+auto analyzer::drop_skipped_errors(skipped_arm before) -> bool {
+    if (!comp_.drop_value_errors(before.reports)) { return false; }
+    if (comp_.diagnostic_count() == before.reports.diagnostics) {
+        failed_ = std::move(before.failed);
+    }
     // An arm cut short by a dropped error leaves the segments it opened unreachable
     const auto here{builder_.get_segment()->get_id()};
-    for (usize at{opened}; at < gir_fn_->segment_count(); ++at) {
+    for (usize at{before.segments}; at < gir_fn_->segment_count(); ++at) {
         if (gir::segment_id{at} == here) { continue; }
         switch_to(gir::segment_id{at});
         if (!terminated()) { builder_.emit_unreachable(); }

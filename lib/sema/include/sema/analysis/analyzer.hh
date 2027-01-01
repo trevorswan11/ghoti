@@ -541,6 +541,13 @@ class analyzer {
         stdx::option<ip::index> payload;
     };
 
+    // What an arm that never runs started from, for dropping its value errors
+    struct skipped_arm {
+        compilation::report_mark              reports;
+        usize                                 segments;
+        ankerl::unordered_dense::set<inst_id> failed;
+    };
+
     // The `Flow` that `branch` returned, spilled, and whether it breaks
     struct flow_result {
         gir::value slot;
@@ -1399,8 +1406,9 @@ class analyzer {
     [[nodiscard]] auto analyze_unreachable(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_block_comptime(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr_comptime(inst_id inst) -> result<operand>;
-    // Drops a skipped arm's value errors, if any, and ends the segments it made from `opened` on
-    auto drop_skipped_errors(usize reported, usize opened) -> bool;
+    [[nodiscard]] auto enter_skipped_arm() const -> skipped_arm;
+    // Drops a skipped arm's value errors, if any, and ends the segments it opened
+    auto drop_skipped_errors(skipped_arm before) -> bool;
     // What a compile-time loop gave, or with its `body` only indexed, where a check can't run it
     [[nodiscard]] auto index_unless_run(result<operand> ran, gsl::span<const inst_id> body)
         -> result<operand>;
