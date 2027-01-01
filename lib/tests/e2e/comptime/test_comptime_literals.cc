@@ -154,4 +154,21 @@ TEST_CASE("`const K = X` aliases a value constant") {
     )") == 42);
 }
 
+TEST_CASE("An array of untyped numbers bound by a `let` holds its elements") {
+    CHECK(helpers::compile_and_run(R"(
+        const at = fn(i: usize): i32 {
+            let words: [2]comptime_int = .{ 3, 4 };
+            return words[i];
+        };
+        pub const main = fn(): i32 {
+            let words: [2]comptime_int = .{ 3, 4 };
+            let listed = [3]comptime_int{ 1, 2, 3 };
+            let first = words[0];
+            let mut sum: i32 = 0;
+            for (listed) |v| { sum += v; }
+            return first * 10 + words[1] + sum + at(1);
+        };
+    )") == 44);
+}
+
 } // namespace ghoti::tests

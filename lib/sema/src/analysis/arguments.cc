@@ -64,6 +64,11 @@ auto counted_arguments(const module_t& m, inst_id func) -> argument_count {
     return count;
 }
 
+auto counted_arguments(const instance& fn) -> argument_count {
+    if (fn.is_extern()) { return {.least = fn.params.size(), .most = fn.params.size()}; }
+    return counted_arguments(*fn.owner->uir, fn.func);
+}
+
 namespace {
 
 // Whether evaluating `body` where it is declared gives what the call would have, unlike `@src()`

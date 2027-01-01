@@ -654,6 +654,10 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         const auto reached{comp_.compile_errors_reached()};
         auto       value{tested_calls_.contains(inst) ? tested_call(inst) : analyze_inst(inst)};
         if (!value) {
+            // Nothing runs this again, so a value only compile time has is missing for good
+            if (!is_comptime() && !comp_.speculating_runtime() && value.error() == stop::RUNTIME) {
+                value = at_comptime_boundary(std::move(value), src_of(inst));
+            }
             // One tried at compile time that needs the running program is analyzed again for it
             if (!is_comptime() || value.error() != stop::RUNTIME) { failed_.insert(inst); }
             forget_untyped_target(inst);

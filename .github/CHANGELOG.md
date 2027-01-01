@@ -2907,3 +2907,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an impl whose interface or `where` clause asks for the impls of an ever larger type, as in `impl(T: type) I for T where Wrap(T): I`, crashed the compiler, and is an error now
 - Fixed: a compile-time `while (x) |v|` whose `x` can't be unwrapped crashed the compiler in a generic function's parameter types
 - **Breaking:** a type's name like `i32` can't be a label, as no `break` could name it. `ghoti fmt` refused a file with one on a `comptime` block
+- Fixed: `@TypeOf(x)` in a closure's parameters or result was `void` where `x` is a runtime value that it captures, and a function type that names one crashed the compiler or was refused
+- Fixed: a `let` of an array of untyped numbers, as in `let a: [2]comptime_int = .{ 3, 4 };`, or of a struct with a `comptime_int` field and a runtime value, compiled into a function that did nothing
+- Fixed: a closure written in a type that captures a pack crashed the compiler
+- Fixed: a call of an `extern` function with too few arguments crashed the compiler, or said that it takes none
+- Fixed: `@compiles` and `@compileErrors` checked only part of a function that reads `@returnAddress()`, as one that allocates does, and could miss its errors

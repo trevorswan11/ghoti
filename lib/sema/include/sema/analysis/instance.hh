@@ -431,6 +431,11 @@ struct instance {
     // What the body of such a one was found to do with what its parameters borrow
     stdx::option<body_borrows> borrows{};
 
+    // One the linker finds, which no function literal of its module declares
+    [[nodiscard]] auto is_extern() const noexcept -> bool {
+        return linkage == gir::linkage::EXTERN;
+    }
+
     // The first call that led to it, which what is wrong with this instance alone points back to
     [[nodiscard]] auto asked_by() const noexcept -> stdx::option<const instance_use&> {
         if (made_at) { return *made_at; }

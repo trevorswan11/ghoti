@@ -670,4 +670,21 @@ TEST_CASE("A C-variadic function can't be called for what only compile time has"
     CHECK(fmt::format("{}", run.out().diagnostics).contains("can only run at runtime"));
 }
 
+TEST_CASE("A function type may name a runtime value only for its type") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): void {
+            let n: i32 = 0;
+            let f = fn(): if (true) void else 0 |n| {};
+        };
+    )",
+                          sema::error::MUTABLE_TYPE_BINDING));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): void {
+            let n: usize = 0;
+            let f = fn(x: [n]i32): i32 { return x[0]; };
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 } // namespace ghoti::tests

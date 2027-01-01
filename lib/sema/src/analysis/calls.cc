@@ -936,7 +936,7 @@ auto calls::call_function(instance&            target,
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
         // One called through its type lists its receiver, which isn't counted
-        auto count{counted_arguments(*target.owner->uir, target.func)};
+        auto count{counted_arguments(target)};
         if (hidden) { count.least = count.most; }
         const usize receiver{target.self_modifier && !args.empty() ? 1UZ : 0UZ};
         if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
@@ -979,7 +979,7 @@ auto calls::literal_defaults(instance& target, usize given) -> result<std::vecto
     std::vector<operand> values;
     const auto&          m{*target.owner->uir};
     // An instance of a generic settles its own, and one behind an environment has it to pass
-    if (!target.bindings.empty() || target.env) { return values; }
+    if (!target.bindings.empty() || target.env || target.is_extern()) { return values; }
     record_reader rec{m, m.data_of(target.func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
     if (params.size() != target.params.size()) { return values; }

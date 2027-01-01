@@ -494,23 +494,29 @@ auto reflection::builtin_type_info(gsl::span<const ref> args, const source& src)
         // A body not yet analyzed hasn't folded them, so they are folded here
         stdx::option<sema::resolved_attributes> folded_here;
         if (!fn->fn->attributes) {
-            auto&         f{*fn->fn};
-            const auto&   m{*f.owner->uir};
-            record_reader rec{m, m.data_of(f.func).pl.extra};
-            rec.skip_body().skip_body();
-            const auto body{rec.body_field()};
-            rec.skip_u32().skip_u32();
-            const auto attrs{rec.body_field()};
-            analyzer   sig{a_.comp_, *f.owner};
+            auto&       f{*fn->fn};
+            const auto& m{*f.owner->uir};
+            const auto& d{m.decl_at(f.decl)};
+            // An `extern` function has only its declaration's
+            gsl::span<const inst_id> body;
+            gsl::span<const inst_id> attrs;
+            if (!f.is_extern()) {
+                record_reader rec{m, m.data_of(f.func).pl.extra};
+                rec.skip_body().skip_body();
+                body = rec.body_field();
+                rec.skip_u32().skip_u32();
+                attrs = rec.body_field();
+            }
+            analyzer sig{a_.comp_, *f.owner};
             sig.enter(
                 member_context{.captures = f.captures, .self_type = f.self_type, .scope = f.scope});
-            const auto& d{m.decl_at(f.decl)};
-            auto        folded{TRY(attributes{sig}.fold_attributes(
+            auto folded{TRY(attributes{sig}.fold_attributes(
                 attrs,
                 {.target       = ast::attribute_target::FN,
                  .returns_void = f.return_type->get_kind() == types::type_kind::VOID_,
-                 .declared_by =
-                     declares_literal(m, d, f.func) ? stdx::option<const decl&>{d} : stdx::none}))};
+                 .declared_by  = f.is_extern() || declares_literal(m, d, f.func)
+                                     ? stdx::option<const decl&>{d}
+                                     : stdx::none}))};
             folded.cold = sig.branch_hint_of(body) == ast::branch_hint::COLD;
             if (f.sealed) {
                 folded_here.emplace(folded);

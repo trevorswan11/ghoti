@@ -317,4 +317,10 @@ pub const run = fn(): void {{
         probe));
 }
 
+TEST_CASE("A function that reads its return address is checked whole in a `@compiles`") {
+    helpers::expect_accepted("const pass = fn(at: usize): usize { return at; };"
+                             "const from = fn(): usize { return pass(@returnAddress()); };"
+                             "pub const none: [@compileErrors({ _ = from(); }).len]u8 = .{};");
+}
+
 } // namespace ghoti::tests

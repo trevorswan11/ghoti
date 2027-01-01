@@ -498,4 +498,14 @@ pub const main = fn(): i32 {{ return f(false, .{{ .id = 1 }}, .{{ .id = 2 }}).un
     }
 }
 
+TEST_CASE("A moved binding whose value has an error is still reported where it's used") {
+    CHECK(helpers::raised("const a: i32 = blk: {"
+                          "    let b = .{ 0 = 0 };"
+                          "    _ = move b;"
+                          "    for (0..1) |_| { break :blk b; }"
+                          "    break :blk 1;"
+                          "};",
+                          error::READ_OF_UNDEFINED));
+}
+
 } // namespace ghoti::tests

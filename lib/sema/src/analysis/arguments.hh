@@ -7,6 +7,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "sema/analysis/instance.hh"
 #include "sema/uir/uir.hh"
 
 namespace ghoti::sema::analysis {
@@ -25,6 +26,8 @@ struct argument_count {
 
 // What the function `func` of `m` takes, where one with a default may be left off
 [[nodiscard]] auto counted_arguments(const uir::module_t& m, uir::inst_id func) -> argument_count;
+// What `fn` takes, by its type where nothing written declares it
+[[nodiscard]] auto counted_arguments(const instance& fn) -> argument_count;
 
 // The `comptime` parameters before all others, and what the ones after them take
 struct leading_params {

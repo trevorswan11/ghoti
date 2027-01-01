@@ -557,4 +557,41 @@ TEST_CASE("A function in a module-level constant's block may call itself by its 
     )") == 72);
 }
 
+TEST_CASE("A closure's signature asks the type of what it captures") {
+    CHECK(helpers::compile_and_run(R"(
+        const pack = fn(args...): i32 {
+            let first = fn(): @TypeOf(args[0]) { return args[0]; };
+            let count = fn(x: auto): [args.len]@TypeOf(x) { return .{ x, x }; };
+            return first() + count(3)[1];
+        };
+        pub const main = fn(): i32 {
+            let n: i32 = 3;
+            const T = fn(x: @TypeOf(n)): @TypeOf(n);
+            let plain = fn(x: @TypeOf(n)): @TypeOf(n) { return x + n; };
+            let shared = fn(x: @TypeOf(n)): @TypeOf(n) |&n| { return x + n; };
+            let kept = fn(x: @TypeOf(n)): @TypeOf(n) |mut n| { n += x; return n; };
+            let made = fn(x: auto): @TypeOf(n) { return x + n; };
+            let thin: T = fn(x: i32): i32 { return x; };
+            let seven: i32 = 7;
+            _ = kept(1);
+            return plain(1) + shared(2) + kept(3) + made(4) + thin(5) + pack(seven, true);
+        };
+    )") == 38);
+}
+
+TEST_CASE("A closure in a type that captures a pack reads its own captures") {
+    CHECK(helpers::compile_and_run(R"(
+        const Make = fn(comptime args...): type {
+            return struct {
+                const f = fn(): usize {
+                    const k: usize = 3;
+                    const g = fn(): usize { return k; };
+                    return g() + args.len;
+                };
+            };
+        };
+        pub const main = fn(): i32 { return if (Make(1, 2).f() == 5) 0 else 1; };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

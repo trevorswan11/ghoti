@@ -201,12 +201,6 @@ namespace {
     return bodies;
 }
 
-[[nodiscard]] auto is_bodyless(const module_t& m, inst_id func) -> bool {
-    record_reader rec{m, m.data_of(func).pl.extra};
-    rec.skip_body().skip_body().skip_body().skip_u32();
-    return (rec.u32_field() & flags::BODYLESS) != 0;
-}
-
 // Impls may weaken mutability (not strengthen), must match ptr/ref, and preserve `mut?`
 [[nodiscard]] auto self_compatible(modifier required, modifier provided) -> bool {
     const auto is_poly{

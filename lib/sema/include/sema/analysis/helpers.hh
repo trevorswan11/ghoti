@@ -98,6 +98,8 @@ struct range_bounds {
 
 // A function's `impl I` parameter bounds, read where its record lists them
 [[nodiscard]] auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound>;
+// Whether the literal `func` is written with no body, as a type is
+[[nodiscard]] auto is_bodyless(const module_t& m, inst_id func) -> bool;
 // Whether `func` is an `async fn` (true) or a `gen fn` (false), none when it's neither
 [[nodiscard]] auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<frame_kind>;
 

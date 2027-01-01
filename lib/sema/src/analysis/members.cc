@@ -212,7 +212,8 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
         const auto named{as_inst(value_ref)};
         if (callables{*this}.names_itself(named) && callables{*this}.binder_of(inst) == named) {
             member.self_capture.emplace(i);
-            member.captures.emplace_back(callables{*this}.capture_placeholder());
+            member.captures.emplace_back(
+                callables{*this}.capture_placeholder(builtin(types::type_kind::VOID_)));
             continue;
         }
         if (by_ref != 0) {

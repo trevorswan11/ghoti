@@ -2426,6 +2426,12 @@ auto params_of(const module_t& m, gsl::span<const inst_id> body) -> std::vector<
     return params;
 }
 
+auto is_bodyless(const module_t& m, inst_id func) -> bool {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32();
+    return (rec.u32_field() & flags::BODYLESS) != 0;
+}
+
 auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention {
     record_reader rec{m, m.data_of(func).pl.extra};
     rec.skip_body().skip_body().skip_body();

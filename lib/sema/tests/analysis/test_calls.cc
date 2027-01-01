@@ -3,6 +3,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/option.hh>
 
 #include "helpers/analysis_run.hh"
@@ -481,6 +482,13 @@ TEST_CASE("An untyped `.{ ... }` gives an `auto` parameter the type its values m
     helpers::expect_accepted(
         "const g = fn(x: auto): i32 { return x.a; }; const y = g(.{ .a = 1 });\n"
         "const h = fn(x: auto): i32 { return x.0; }; const z = h(.{ 1, 2 });");
+}
+
+TEST_CASE("A call of an `extern` function is counted by its type") {
+    const auto run{helpers::analyze_rejected("extern(\"c\") const abs: fn(v: i32): i32;"
+                                             "pub const f = fn(): i32 { return abs(); };")};
+    CHECK(run.codes() == std::vector{sema::error::ARITY_MISMATCH});
+    CHECK(fmt::format("{}", run.out().diagnostics).contains("Expected 1 argument, found 0"));
 }
 
 } // namespace ghoti::tests

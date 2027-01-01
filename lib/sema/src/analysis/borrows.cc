@@ -5214,7 +5214,7 @@ class borrow_check {
 
     // How many parameters `fn` has before its pack, its receiver among them
     [[nodiscard]] static auto fixed_params(const instance& fn) -> usize {
-        const auto count{counted_arguments(*fn.owner->uir, fn.func)};
+        const auto count{counted_arguments(fn)};
         return count.most + (fn.self_modifier ? 1 : 0);
     }
 
