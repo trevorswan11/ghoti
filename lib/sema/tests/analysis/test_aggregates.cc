@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -28,6 +29,15 @@ TEST_CASE("A by-value field of its own type is an infinite size cycle") {
 TEST_CASE("A type whose layout reads its own size depends on itself") {
     const auto run{helpers::analyze_rejected("const A = struct { x: [@sizeOf(A)]u8 };")};
     CHECK(run.codes() == std::vector{error::CYCLIC_DEPENDENCY});
+}
+
+TEST_CASE("A global whose type takes its own address is a cycle") {
+    const auto source{GENERATE(as<std::string_view>{},
+                               "const H: [^H]u8 = undefined;",
+                               "const H: [&H]u8 = undefined;",
+                               "const H: [^K]u8 = undefined; const K: [^H]u8 = undefined;")};
+    CAPTURE(source);
+    CHECK(helpers::analyze_rejected(source).codes() == std::vector{error::CYCLIC_DEPENDENCY});
 }
 
 TEST_CASE("Types that point at themselves or each other resolve") {

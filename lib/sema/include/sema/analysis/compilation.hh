@@ -621,6 +621,11 @@ class compilation {
         return decls_[home->index][std::to_underlying(at)].status == decl_status::IN_PROGRESS;
     }
 
+    // The globals in progress whose written types are being read for their addresses
+    [[nodiscard]] auto early_types() noexcept -> std::vector<std::pair<u32, decl_id>>& {
+        return early_types_;
+    }
+
     // Where a declaration is analyzed: in a revised module's old unit when it was written there
     [[nodiscard]] auto home_of(const unit& u, decl_id decl) const -> placed_decl;
     // Whether `u` is a module's new or old unit in this analysis
@@ -1236,6 +1241,7 @@ class compilation {
     u32                                        checking_bounds_{0};
     // The literals whose bodies are being checked, outermost first
     std::vector<std::pair<gsl::not_null<const unit*>, inst_id>> bodies_in_check_;
+    std::vector<std::pair<u32, decl_id>>                        early_types_;
     u32                                                         reading_requirements_{0};
     // How many compile-time calls deep a check still indexes branches, one inside a constructor
     usize                      checked_calls_{0};

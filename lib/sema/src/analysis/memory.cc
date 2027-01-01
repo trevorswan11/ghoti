@@ -2782,6 +2782,13 @@ auto analyzer::resolving_global(inst_id inst, decl_id decl, const source& src)
         return stdx::option<operand>{};
     }
 
+    // A type that takes its own global's address would ask for itself again
+    auto&      reading{comp_.early_types()};
+    const auto wanted{std::pair{u_.index, decl}};
+    if (std::ranges::contains(reading, wanted)) { return stdx::option<operand>{}; }
+    reading.emplace_back(wanted);
+    const auto done{gsl::finally([&] { reading.pop_back(); })};
+
     auto& type{*TRY(eval_type(mod().body(d.type_body), src))};
     if (type.get_kind() == types::type_kind::AUTO || type.get_kind() == types::type_kind::TYPE) {
         return stdx::option<operand>{};

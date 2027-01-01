@@ -2894,3 +2894,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A compile-time call that calls itself with the same arguments is reported at once, not once the recursion limit is reached
 - Fixed: generators held in each other's frames took twice as long to compile with each one added
 - Fixed: `ghoti fmt` refused a file with `impl` before a name on a hexadecimal literal
+- Fixed: a large table, as in `[_][4]u64{ ... }` with thousands of rows, took seconds to compile in a program that imports `std`
+- Fixed: a global whose type takes its own address, as in `const H: [^H]u8`, crashed the compiler

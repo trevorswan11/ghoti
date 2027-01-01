@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
@@ -220,14 +221,12 @@ auto drops::analyze_drops(inst_id inst) -> result<operand> {
 }
 
 auto drops::settle_carried(gsl::span<const ref> carried) -> result<void> {
-    std::vector<ref> pending{carried.begin(), carried.end()};
-    std::vector<ref> seen;
+    std::vector<ref>                      pending{carried.begin(), carried.end()};
+    ankerl::unordered_dense::set<inst_id> seen;
     while (!pending.empty()) {
-        const auto next{pending.back()};
+        const auto inst{as_inst(pending.back())};
         pending.pop_back();
-        const auto inst{as_inst(next)};
-        if (!inst || std::ranges::contains(seen, next)) { continue; }
-        seen.emplace_back(next);
+        if (!inst || !seen.insert(*inst).second) { continue; }
         const auto held{a_.values_.find(*inst)};
         if (held == a_.values_.end()) { continue; }
 
@@ -612,14 +611,13 @@ auto drops::leave_known(ref named) -> result<void> {
 
 auto drops::keep_known(ref value) -> result<void> {
     if (a_.comp_.ctx().drop_types.empty() || only_asks()) { return {}; }
-    const auto&          m{a_.mod()};
-    std::vector<ref>     pending{value};
-    std::vector<inst_id> seen;
+    const auto&                           m{a_.mod()};
+    std::vector<ref>                      pending{value};
+    ankerl::unordered_dense::set<inst_id> seen;
     while (!pending.empty()) {
         const auto next{as_inst(pending.back())};
         pending.pop_back();
-        if (!next || std::ranges::contains(seen, *next)) { continue; }
-        seen.emplace_back(*next);
+        if (!next || !seen.insert(*next).second) { continue; }
         const auto held{a_.values_.find(*next)};
         if (held == a_.values_.end() || names_type(*next)) { continue; }
         // A tuple of a pack is built once it is given a type, after the pack's scope has ended
