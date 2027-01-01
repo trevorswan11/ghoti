@@ -15,6 +15,7 @@ namespace ghoti::syntax {
 
 enum class layout_mode : u8 {
     FLAT,
+    LOCKED, // Flat with every group in it flat too, as it was measured
     BREAK,
 };
 
@@ -49,17 +50,20 @@ class layout_engine {
     auto render(std::ostream& os) -> void;
     auto render(doc_id root, std::ostream& os) -> void;
 
-    // The source's lists whose groups were rendered broken though nothing forced them
-    [[nodiscard]] auto newly_broken() const noexcept -> gsl::span<const written_list> {
-        return newly_broken_;
-    }
-
   private:
     // What measuring the rest of a line breaks besides the commands' own modes
     enum class line_rule : u8 {
         FLAT,    // Nothing, every group as its command lays it out
         PRINTED, // A group that's never flat, and an assigned value that can't follow its `=`
-        SHIFTED, // Each group, or assigned value, whose rest of the line overflows with it flat
+        GREEDY,  // Each group, or assigned value, whose rest of the line overflows with it flat
+        ANY,     // Those, and a lone value after an `=`: whatever could still fit the line
+    };
+
+    // How the rest of a line turns out
+    enum class line_end : u8 {
+        OVERFLOWS, // It's too long
+        ENDS,      // It fits, up to a break that is there wherever the line starts
+        MOVES, // It fits since the value after an `=`, or the calls on it, went to the next line
     };
 
   private:
@@ -78,32 +82,39 @@ class layout_engine {
     // True if `doc` and trailing same-line commands in `rest` (innermost last) fit flat
     auto fits(u32 current_width, doc_id doc, gsl::span<const layout_command> rest) const noexcept
         -> bool;
-    // Like `fits`, across consecutive docs, measuring the following line indented by `shift`
+    // Like `fits`, across consecutive docs
     auto fits_all(u32                             current_width,
                   std::initializer_list<doc_id>   docs,
-                  gsl::span<const layout_command> rest,
-                  stdx::option<i64>               shift = stdx::none) const noexcept -> bool;
+                  gsl::span<const layout_command> rest) const noexcept -> bool;
+    // Whether breaking what is before `rest` neither keeps `rest` whole nor makes it fit
+    auto breaks_either_way(gsl::span<const layout_command> rest,
+                           i64                             flat_left,
+                           i64                             broken_left) const -> bool;
     auto measure(doc_id doc, i64& width_left) const noexcept -> bool;
     // Measures `doc` in `mode` to first break: true on break, false on overflow, none on end
-    auto measure_until_break(doc_id doc, layout_mode mode, i64& width_left) const noexcept
-        -> stdx::option<bool>;
+    auto measure_until_break(doc_id      doc,
+                             layout_mode mode,
+                             i64&        width_left,
+                             bool        expands = false) const noexcept -> stdx::option<bool>;
+    // Whether `h` hugs, which takes its first line to fit. `pending`, then `base`, follow it
+    auto hugs(const docs::hug&                h,
+              gsl::span<const layout_command> base,
+              std::vector<layout_command>     pending,
+              u16                             indent,
+              i64                             width_left) const -> bool;
     // The part a fill partway through goes on from, when `command` is one
     auto resumed_part(const layout_command& command) const -> stdx::option<usize>;
     // Measures `pending`, then `base` (innermost last), until the line's first break, with what
-    // `rule` breaks on the way. A shifted line continues `shift` columns further in
+    // `rule` breaks on the way
     auto measure_line(gsl::span<const layout_command> base,
                       std::vector<layout_command>     pending,
                       i64                             width_left,
-                      line_rule                       rule,
-                      i64                             shift) const -> bool;
+                      line_rule                       rule) const -> line_end;
 
   private:
     doc_manager& doc_manager_;
     u16          max_width_;
     u16          indent_spaces_;
-    // Off while a layout is only being tried out
-    mutable bool                      recording_{true};
-    mutable std::vector<written_list> newly_broken_;
 };
 
 } // namespace ghoti::syntax

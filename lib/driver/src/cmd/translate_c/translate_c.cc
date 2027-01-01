@@ -81,7 +81,7 @@ auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::st
     ghoti::arena arena;
     ast::AST     ast;
     const auto   diagnostics{parser.consume(ast, arena)};
-    if (diagnostics.empty()) { return ast::formatter::settled(ast, source); }
+    if (diagnostics.empty()) { return ast::formatter::formatted(ast, source); }
 
     // What was written is the translator's, so a parse error in it is a bug to report
     const source_file    file{source};

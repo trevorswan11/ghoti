@@ -662,9 +662,9 @@ parse_aggregate_cfg_group(ast::parser& parser, usize position, const ParseOne& p
     }
 
     // Carry a leading `///` block onto a `const` / `let` / `let mut` member the same way top-level
-    // decls get theirs, so it is available on hover.
+    // decls get theirs, so it is available on hover. A trailing one follows its last line
     if (const auto decl{parser.get_ast().get_as_opt<decl_stmt>(*member)}) {
-        parser.attach_member_doc(decl->name, doc_floor);
+        parser.attach_member_doc(decl->name, doc_floor, parser.get_current_token().line);
     }
     return member;
 }
