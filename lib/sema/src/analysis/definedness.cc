@@ -787,12 +787,22 @@ class definedness {
             if (t == tag::builtin && reads_tag_only(next, made)) { return true; }
             if (t == tag::for_iter && views(next, made)) { return true; }
             // A test takes only what its captures do, which is judged there
-            if ((t == tag::match || t == tag::unwrap_branch) &&
-                *a_.record(next).ref_field() == made) {
-                return true;
-            }
+            if (t == tag::match && matches(next, made)) { return true; }
+            if (t == tag::unwrap_branch && *a_.record(next).ref_field() == made) { return true; }
             return a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
         });
+    }
+
+    // Whether the `match` at `inst` tests `value`, alone or beside others
+    [[nodiscard]] auto matches(inst_id inst, ref value) const -> bool {
+        auto rec{a_.record(inst)};
+        if (const auto only{rec.ref_field()}) { return *only == value; }
+        rec.skip_u32();
+        for (auto count{rec.count()}; count > 0; --count) {
+            if (rec.ref_field() == value) { return true; }
+            rec.skip_str();
+        }
+        return false;
     }
 
     // Whether the builtin `call` reads no more of `value` than which variant it is

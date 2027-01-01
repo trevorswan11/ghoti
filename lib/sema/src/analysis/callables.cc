@@ -1313,13 +1313,21 @@ auto callables::call_environment(
     return gir::value{*result, ret};
 }
 
+auto callables::known_callable(const operand& op) -> stdx::option<ip::index> {
+    const auto index{a_.comptime_value(op)};
+    if (!index || known_is<ip::undefined_value>(a_.comp_.constants(), *index)) {
+        return stdx::none;
+    }
+    return index;
+}
+
 auto callables::comptime_callable(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     // A `^fn(...)` holds the function the same way, and is never null
     const auto pointer{target.get_data().as_opt<types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
     if (!signature.get_data().is<types::function>()) { return stdx::none; }
-    const auto index{a_.comptime_value(op)};
+    const auto index{known_callable(op)};
     if (const auto fn{op.as_opt<function_ref>()}) { TRY(where{a_}.require_met(*fn->fn, src)); }
     if (index && a_.comp_.const_function(*index)) { return operand{*index}; }
     TRY(reject_thin_closure(a_.type_of(op), target, src));

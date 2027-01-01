@@ -687,4 +687,18 @@ TEST_CASE("A function type may name a runtime value only for its type") {
                           sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("A closure's signature can't call one that captures a runtime value") {
+    const auto call{GENERATE("size()", "size(1, 2)")};
+    INFO(call);
+    CHECK(helpers::raised(fmt::format(R"(
+        pub const f = fn(n: usize): usize {{
+            let size = fn(): usize {{ return n; }};
+            let g = fn(): [{}]u8 {{ return undefined; }};
+            return g().len;
+        }};
+    )",
+                                      call),
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+}
+
 } // namespace ghoti::tests

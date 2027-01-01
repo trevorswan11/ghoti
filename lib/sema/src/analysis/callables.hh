@@ -55,6 +55,8 @@ class callables {
         -> result<operand>;
     // The address of the closure `op` is, spilled when it has none
     [[nodiscard]] auto closure_address(const operand& op, const source& src) -> result<gir::value>;
+    // The compile-time value of a callable, none for a closure whose captures aren't known
+    [[nodiscard]] auto known_callable(const operand& op) -> stdx::option<ip::index>;
     [[nodiscard]] auto call_closure(const operand&       callee,
                                     instance&            body,
                                     gsl::span<const ref> args,

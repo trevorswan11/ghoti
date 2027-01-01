@@ -234,7 +234,7 @@ auto calls::call_expanding(const operand&       callee,
     }
 
     // A closure takes them after the environment it holds, a known one as its body's copy
-    const auto known{a_.is_comptime() ? a_.comptime_value(callee) : stdx::none};
+    const auto known{a_.is_comptime() ? callables{a_}.known_callable(callee) : stdx::none};
     if (const auto body{a_.comp_.closure_body(a_.type_of(callee))}) {
         if (!known) { return callables{a_}.call_closure(callee, *body, values, src); }
         const auto copy{TRY(a_.comp_.closure_function(*body, *known))};
@@ -368,7 +368,7 @@ auto calls::call_operand(const operand&       callee,
 
     if (const auto body{a_.comp_.closure_body(a_.type_of(callee))}) {
         // A known closure runs at compile time as its body's copy over the environment
-        if (const auto env{a_.comptime_value(callee)}; env && a_.is_comptime()) {
+        if (const auto env{callables{a_}.known_callable(callee)}; env && a_.is_comptime()) {
             const auto copy{TRY(a_.comp_.closure_function(*body, *env))};
             return call_function(*a_.comp_.const_function(copy), args, src, callee_src, false);
         }

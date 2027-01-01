@@ -508,4 +508,14 @@ TEST_CASE("A moved binding whose value has an error is still reported where it's
                           error::READ_OF_UNDEFINED));
 }
 
+TEST_CASE("A copy of a move-only value is reported beside a match on several values") {
+    CHECK(helpers::raised(
+        "@[move_only] const Own = struct { n: i32 };"
+        "pub const f = fn(items: []Own, k: i32): i32 {"
+        "    let own = items[0];"
+        "    return match (.{ k, items.len }) { .{ 0, _ } => own.n, .{ _, _ } => 0 };"
+        "};",
+        error::MOVE_ONLY_COPY));
+}
+
 } // namespace ghoti::tests
