@@ -274,10 +274,8 @@ TEST_CASE("cfg: `testing` compares as the bool it is") {
               .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
     CHECK(run_cfg("@cfg(testing < true) { let x = 1; }")
               .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
-    CHECK_FALSE(run_cfg("@cfg(testing != (testing == false)) { let x = 1; }")
-                    .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
-    CHECK_FALSE(run_cfg("@cfg(testing == true) { let x = 1; }")
-                    .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK(run_cfg("@cfg(false != testing) { let x = 1; }").codes.empty());
+    CHECK(run_cfg("@cfg(testing == true) { let x = 1; }").codes.empty());
 }
 
 TEST_CASE("cfg: ordered comparison on an enum atom is rejected") {

@@ -3108,7 +3108,7 @@ auto match::emit_match(inst_id                                inst,
     for (usize a{0}; a < arms.size(); ++a) {
         // Another copy of an `unroll` arm would only go wrong the same way
         if (!reached[a] || (unroll_failed && arms[a].unrolled)) { continue; }
-        const auto reported{a_.comp_.report_count()};
+        const auto reported{a_.comp_.mark_reports()};
         a_.switch_to(*m.bodies[a]);
         bind_slots(m, a);
         TRY(note_taken(inst, a, rows, tested));
@@ -3120,7 +3120,7 @@ auto match::emit_match(inst_id                                inst,
         a_.untaken_ -= ruled_out[a] ? 1 : 0;
         if (ruled_out[a] && a_.drop_skipped_errors(std::move(before))) { continue; }
         const auto out{TRY(std::move(analyzed))};
-        unroll_failed |= arms[a].unrolled && a_.comp_.report_count() != reported;
+        unroll_failed |= arms[a].unrolled && a_.comp_.keeps_error_since(reported);
         if (a_.terminated()) { continue; }
 
         // What a destructuring binds has no value once its `else` carries on

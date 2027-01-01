@@ -219,7 +219,7 @@ auto formatter::consume_leading_comments(usize before_line, bool allow_leading_b
 auto formatter::consume_trailing_comment(usize line) -> syntax::doc_id {
     for (usize i{comment_idx_}; i < comments_.size(); ++i) {
         auto& c{comments_[i]};
-        if (c.line > line) { break; }
+        if (c.line > line || (head_end_ && *head_end_ <= source_location{c.line, c.col})) { break; }
         if (c.line == line && c.is_trailing && !c.consumed) {
             c.consumed = true;
             while (comment_idx_ < comments_.size() && comments_[comment_idx_].consumed) {
@@ -230,6 +230,13 @@ auto formatter::consume_trailing_comment(usize line) -> syntax::doc_id {
         }
     }
     return doc_manager_.nil();
+}
+
+auto formatter::format_head(node_id id) -> syntax::doc_id {
+    const auto outer{std::exchange(head_end_, ast_.end_location_of(id))};
+    const auto head{format(id)};
+    head_end_ = outer;
+    return head;
 }
 
 auto formatter::consume_own_trailing(usize end, stdx::opt_size next) -> syntax::doc_id {
@@ -1904,7 +1911,7 @@ auto formatter::visit(node_id, const do_while_loop_expr& node) -> syntax::doc_id
         doc_manager_.text(node.is_unrolled ? "unroll do " : "do "),
         format(node.block),
         doc_manager_.text(" while ("),
-        format(node.condition),
+        format_head(node.condition),
         doc_manager_.text(")"),
     });
 }
@@ -1941,7 +1948,7 @@ auto formatter::visit(node_id, const bound_pattern_expr& node) -> syntax::doc_id
 auto formatter::visit(node_id id, const for_loop_expr& node) -> syntax::doc_id {
     std::vector<syntax::doc_id> iterables;
     iterables.reserve(node.iterables.size());
-    for (const auto& it : node.iterables) { iterables.emplace_back(format(it)); }
+    for (const auto& it : node.iterables) { iterables.emplace_back(format_head(it)); }
 
     std::vector<syntax::doc_id> captures;
     captures.reserve(node.captures.size());
@@ -2213,7 +2220,7 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
                                                                                   : "if")};
         if (n.condition) {
             head.emplace_back(doc_manager_.concat(
-                {doc_manager_.text(" ("), format(*n.condition), doc_manager_.text(")")}));
+                {doc_manager_.text(" ("), format_head(*n.condition), doc_manager_.text(")")}));
         }
         if (n.payload_capture) {
             head.emplace_back(doc_manager_.concat(
@@ -2548,7 +2555,7 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
     // Comments are taken in the order they're written, so those in the head come first
     const auto head{doc_manager_.concat({
         doc_manager_.text(node.is_comptime ? "match comptime (" : "match ("),
-        format(node.matcher),
+        format_head(node.matcher),
         doc_manager_.text(") "),
     })};
 
@@ -2782,7 +2789,7 @@ auto formatter::visit(node_id id, const interface_expr& node) -> syntax::doc_id 
 auto formatter::visit(node_id id, const while_loop_expr& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text(node.is_unrolled ? "unroll while (" : "while ("),
-        format(node.condition),
+        format_head(node.condition),
         doc_manager_.text(")"),
         node.payload_capture
             ? doc_manager_.concat({doc_manager_.text(" "), format_capture(*node.payload_capture)})

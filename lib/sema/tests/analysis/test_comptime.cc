@@ -1444,6 +1444,58 @@ TEST_CASE("An unroll arm stops at the copy that has an error") {
     CHECK(codes == std::vector{sema::error::TYPE_MISMATCH});
 }
 
+TEST_CASE("Unrolling goes on past an error that code which never runs can't have") {
+    const auto loop{helpers::analyze_rejected(R"(
+        pub const main = fn(): void {
+            if (false) {
+                comptime let mut i: usize = 0;
+                unroll while (i < 2) : (i += 1) {
+                    if comptime (i == 0) {
+                        let big = @as(u8, 300);
+                        _ = big;
+                    } else {
+                        let wrong: bool = i;
+                        _ = wrong;
+                    }
+                }
+            }
+        };
+    )")
+                        .codes()};
+    CHECK(loop == std::vector{sema::error::TYPE_MISMATCH});
+
+    const auto arm{helpers::analyze_rejected(R"(
+        const pick = fn(n: u1): i32 {
+            if (false) {
+                return match (n) {
+                    unroll |x| => b: {
+                        let big = @as(u8, 300);
+                        let held: [x]u8 = .{};
+                        _ = big;
+                        _ = held;
+                        break :b 0;
+                    }
+                };
+            }
+            return 1;
+        };
+        pub const main = fn(): void { _ = pick(1); };
+    )")
+                       .codes()};
+    CHECK(arm == std::vector{sema::error::TYPE_MISMATCH});
+}
+
+TEST_CASE("An unrolled loop stops at a continuation that has an error") {
+    const auto codes{helpers::analyze_rejected(R"(
+        pub const main = fn(): void {
+            comptime let mut i: usize = 0;
+            unroll while (i < 8) : (i = true) {}
+        };
+    )")
+                         .codes()};
+    CHECK(codes == std::vector{sema::error::TYPE_MISMATCH});
+}
+
 TEST_CASE("An unrolled loop stops at the turn that has an error") {
     const auto codes{helpers::analyze_rejected(R"(
         pub const main = fn(): void {

@@ -2925,3 +2925,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `testing` couldn't be compared in a `@cfg`, as in `@cfg (testing == true)`, and crashed the compiler
 - Fixed: an `unroll while` or an `unroll` arm whose body has an error went on to its unroll limit, which took seconds where such loops are nested
 - Fixed: `ghoti fmt` moved a comment in what a `match` is on into its first arm, and refused the file for a `///` one
+- Fixed: `ghoti fmt` moved a comment after the `{` of an `if`, `while` or `for` into a type written in its condition

@@ -1783,6 +1783,34 @@ TEST_CASE("formatter keeps the comments in what is matched out of the arms") {
     }
 }
 
+TEST_CASE("formatter keeps a comment after a construct's head out of what the head holds") {
+    for (const std::string_view head : {"if (g(struct { const a = 1; })) {",
+                                        "while (g(struct { const a = 1; })) {",
+                                        "for (g(struct { const a = 1; })) |_| {",
+                                        "match (g(struct { const a = 1; })) {"}) {
+        const auto once{format_source(
+            fmt::format("const f = fn(): void {{\n    {} // note\n        {}\n    }}\n}};\n",
+                        head,
+                        head.starts_with("match") ? "0 => {}," : "go();"))};
+        CAPTURE(once);
+        CHECK(once.contains("const a = 1;\n"));
+        CHECK(once.contains("// note"));
+        CHECK(format_source(once) == once);
+    }
+
+    constexpr std::string_view call{"const f = fn(): void {\n"
+                                    "    match (g(\n"
+                                    "        1, // first\n"
+                                    "        // second\n"
+                                    "        2,\n"
+                                    "    )) {\n"
+                                    "        // The arm\n"
+                                    "        0 => {},\n"
+                                    "    }\n"
+                                    "};\n"};
+    CHECK(format_source(call) == call);
+}
+
 TEST_CASE("formatter keeps the doc after a member that it breaks over lines") {
     constexpr std::string_view source{
         "const S = struct {\n"
