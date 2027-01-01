@@ -1278,8 +1278,8 @@ impl(E: type, n: usize) TryFrom([]E) for [n]E where E: Copy {
         if (value.len != n) return .err(.wrong_length);
         // One with a sentinel needs it written, which `@splat` does
         const ends = n != 0 and @typeInfo(@This()).array.sentinel;
-        let mut out: @This() = if comptime (n == 0) .{} else if comptime (ends) @splat(value[0])
-            else undefined;
+        let mut out: @This() =
+            if comptime (n == 0) .{} else if comptime (ends) @splat(value[0]) else undefined;
         for (value, 0..) |item, i| {
             out[i] = item;
         }

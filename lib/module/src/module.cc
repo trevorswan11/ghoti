@@ -450,6 +450,16 @@ auto module_manager::try_get_import(const module_t& from, const ast::import_stmt
     return try_get_library_module(name, parent_path);
 }
 
+auto module_manager::find_import(const module_t& from, const ast::import_stmt& import) const
+    -> stdx::option<const module_t&> {
+    if (const auto file{from.ast.get_as_opt<ast::string_expr>(import.payload)}) {
+        if (import.is_c_header) { return find_loaded_c_header(file->value, from.parent_path); }
+        return find_loaded((from.parent_path / file->value).lexically_normal());
+    }
+    const auto library{from.ast.get_as_opt<ast::identifier_expr>(import.payload)};
+    return library ? find_loaded_library_module(library->name, from.parent_path) : stdx::none;
+}
+
 auto module_manager::library_path(std::string_view name) const
     -> stdx::option<const std::filesystem::path&> {
     if (const auto it{module_lut_.find(name)}; it != module_lut_.end()) { return it->second; }

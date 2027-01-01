@@ -288,4 +288,36 @@ TEST_CASE("A type uses the functions and type constructors declared around it") 
                           sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
 }
 
+TEST_CASE("E2E: the methods of a type declared in a method read and change their own receiver") {
+    CHECK(helpers::compile_and_run(R"(
+        const S = struct {
+            x: i32,
+            pub const f = fn(&mut self): i32 {
+                const In = struct {
+                    y: i32,
+                    pub const bump = fn(&mut self): void { self.y += 1; };
+                    pub const nested = fn(self): i32 {
+                        const Deep = struct {
+                            z: i32,
+                            pub const get = fn(&self): i32 { return self.z; };
+                        };
+                        let d: Deep = .{ .z = self.y * 2 };
+                        return d.get() + self.y;
+                    };
+                };
+                const Un = union(enum) {
+                    n: i32,
+                    pub const get = fn(&self): i32 { return match (*self) { .n(|v|) => v, }; };
+                };
+                let mut n: In = .{ .y = 3 };
+                n.bump();
+                self.x += n.nested();
+                let u: Un = .{ .n = 5 };
+                return self.x + u.get();
+            };
+        };
+        pub const main = fn(): i32 { let mut s: S = .{ .x = 10 }; return s.f(); };
+    )") == 27);
+}
+
 } // namespace ghoti::tests

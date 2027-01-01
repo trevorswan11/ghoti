@@ -162,13 +162,14 @@ class formatter {
     // Shared layout of `struct` / `union`; `keyword` is the head before the body, like `struct `
     template <typename Node, typename FieldItem, typename FieldEndLine>
     auto format_field_aggregate(const Node&    node,
+                                usize          close_line,
                                 syntax::doc_id keyword,
                                 FieldItem&&    field_item,
                                 FieldEndLine&& field_end_line) -> syntax::doc_id;
 
     [[nodiscard]] auto format_struct(const struct_expr& node, usize close_line) -> syntax::doc_id;
-    [[nodiscard]] auto format_union(const union_expr& node) -> syntax::doc_id;
-    [[nodiscard]] auto format_enum(const enum_expr& node) -> syntax::doc_id;
+    [[nodiscard]] auto format_union(const union_expr& node, usize close_line) -> syntax::doc_id;
+    [[nodiscard]] auto format_enum(const enum_expr& node, usize close_line) -> syntax::doc_id;
     // `expr` formatted where an operator or a postfix follows it
     [[nodiscard]] auto operand(node_id id) -> syntax::doc_id;
     // The object of a `.` access, kept apart from the `.`
@@ -350,6 +351,8 @@ class formatter {
     auto consume_leading_comments(usize before_line, bool allow_leading_blank = false)
         -> syntax::doc_id;
     auto consume_trailing_comment(usize line) -> syntax::doc_id;
+    // The comment ending line `end`, unless what follows, on line `next`, starts there too
+    auto consume_own_trailing(usize end, stdx::opt_size next) -> syntax::doc_id;
     // Comments before the closing brace at (`brace_line`, `brace_col`); one after it is trailing
     auto consume_dangling_comments(usize brace_line, stdx::opt_size brace_col = stdx::none)
         -> syntax::doc_id;
@@ -373,6 +376,8 @@ class formatter {
     [[nodiscard]] auto continues_after_semicolon(const expr_stmt& stmt) const -> bool;
     // Lines `first` through `last` of the source, without the final line break
     [[nodiscard]] auto source_lines(usize first, usize last) const -> std::string_view;
+    // `text` up to the first bracket that closes one opened before it
+    [[nodiscard]] static auto before_unopened_close(std::string_view text) -> std::string_view;
 
     // Takes the off region opening before list item `first`, if any. It covers items up to
     // `boundary` that start before its `// ghoti fmt: on`, and reaches that marker when it sits

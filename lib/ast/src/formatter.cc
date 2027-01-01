@@ -232,6 +232,10 @@ auto formatter::consume_trailing_comment(usize line) -> syntax::doc_id {
     return doc_manager_.nil();
 }
 
+auto formatter::consume_own_trailing(usize end, stdx::opt_size next) -> syntax::doc_id {
+    return next && *next <= end ? doc_manager_.nil() : consume_trailing_comment(end);
+}
+
 auto formatter::consume_dangling_comments(usize brace_line, stdx::opt_size brace_col)
     -> syntax::doc_id {
     if (comment_idx_ >= comments_.size()) { return doc_manager_.nil(); }
@@ -374,6 +378,26 @@ auto formatter::source_lines(usize first, usize last) const -> std::string_view 
     return text;
 }
 
+auto formatter::before_unopened_close(std::string_view text) -> std::string_view {
+    syntax::lexer lex{text};
+    usize         depth{0};
+    for (const auto& token : lex) {
+        // No string or comment is this short, so these are the brackets themselves
+        if (token.slice.empty() || token.slice.size() > 2) { continue; }
+        if (std::string_view{"([{"}.contains(token.slice.back())) {
+            ++depth;
+        } else if (std::string_view{")]}"}.contains(token.slice.front())) {
+            if (depth == 0) {
+                const auto at{static_cast<usize>(token.slice.data() - text.data())};
+                const auto end{text.substr(0, at).find_last_not_of(" \t\r\n")};
+                return stdx::string::substr(text, 0, end + 1);
+            }
+            --depth;
+        }
+    }
+    return text;
+}
+
 template <typename StartLine, typename EndLine>
 auto formatter::take_verbatim_region(usize       first,
                                      usize       boundary,
@@ -403,10 +427,14 @@ auto formatter::take_verbatim_region(usize       first,
         (leading != doc_manager_.nil() || allow_leading_blank)) {
         docs.emplace_back(doc_manager_.hard_line());
     }
-    docs.emplace_back(doc_manager_.verbatim(source_lines(off_line, last_line)));
+    // The last line may close what the items are in, and go on with what follows that
+    const auto text{before_unopened_close(source_lines(off_line, last_line))};
+    docs.emplace_back(doc_manager_.verbatim(text));
 
     // Everything inside, the closing marker included, is part of the source text
-    while (comment_idx_ < comments_.size() && comments_[comment_idx_].line <= last_line) {
+    const auto* const text_end{text.data() + text.size()};
+    while (comment_idx_ < comments_.size() && comments_[comment_idx_].line <= last_line &&
+           comments_[comment_idx_].text.data() < text_end) {
         comments_[comment_idx_++].consumed = true;
     }
     return verbatim_region{
@@ -585,7 +613,8 @@ auto formatter::format() -> void {
         region_end = stdx::none;
 
         auto       node_doc{format(id)};
-        const auto trailing{consume_trailing_comment(end_loc.line)};
+        const auto next{i + 1 < roots.size() ? stdx::opt_size{root_start(i + 1)} : stdx::none};
+        const auto trailing{consume_own_trailing(end_loc.line, next)};
         if (trailing != doc_manager_.nil()) {
             node_doc = doc_manager_.concat({node_doc, trailing});
         }
@@ -938,7 +967,9 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
             leading = doc_manager_.concat({doc_manager_.hard_line(), leading});
         }
         auto       member_doc{format(member)};
-        const auto trailing{consume_trailing_comment(ast_.end_location_of(member).line)};
+        const auto next{i + 1 < members.size() ? stdx::opt_size{member_start_line(i + 1)}
+                                               : stdx::none};
+        const auto trailing{consume_own_trailing(member_end_line(i), next)};
         if (trailing != doc_manager_.nil()) {
             member_doc = doc_manager_.concat({member_doc, trailing});
         }
@@ -960,6 +991,7 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
 
 template <typename Node, typename FieldItem, typename FieldEndLine>
 auto formatter::format_field_aggregate(const Node&    node,
+                                       usize          close_line,
                                        syntax::doc_id keyword,
                                        FieldItem&&    field_item,
                                        FieldEndLine&& field_end_line) -> syntax::doc_id {
@@ -1014,7 +1046,8 @@ auto formatter::format_field_aggregate(const Node&    node,
                                 (!node.members.empty() || !node.tests.empty()) ||
                                 !node.cfg_groups.empty()};
         auto       field_doc{field_item(field)};
-        const auto trailing{consume_trailing_comment(field_end_line(field))};
+        const auto next{i + 1 < node.fields.size() ? field_start_line(i + 1) : close_line};
+        const auto trailing{consume_own_trailing(field_end_line(field), next)};
         if (more_follows || trailing != doc_manager_.nil()) {
             field_doc = doc_manager_.concat({field_doc, doc_manager_.text(",")});
         } else {
@@ -1073,6 +1106,7 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
             : keyword_doc(node.is_opaque ? "opaque" : "struct", node.region_params, " ")};
     return format_field_aggregate(
         node,
+        close_line,
         keyword,
         [&](const struct_expr::field& field) -> syntax::doc_id {
             std::vector<syntax::doc_id> parts;
@@ -1096,7 +1130,7 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
         });
 }
 
-auto formatter::format_union(const union_expr& node) -> syntax::doc_id {
+auto formatter::format_union(const union_expr& node, usize close_line) -> syntax::doc_id {
     const bool inferred{node.tag == union_expr::tag_kind::INFERRED};
     auto       keyword{keyword_doc("union", node.region_params, inferred ? "(enum) " : " ")};
     if (!inferred && (node.tag_type || node.backing_type)) {
@@ -1106,6 +1140,7 @@ auto formatter::format_union(const union_expr& node) -> syntax::doc_id {
     }
     return format_field_aggregate(
         node,
+        close_line,
         keyword,
         [&](const union_expr::field& field) -> syntax::doc_id {
             return doc_manager_.concat({with_attributes(field.attributes, format(field.name)),
@@ -1117,7 +1152,7 @@ auto formatter::format_union(const union_expr& node) -> syntax::doc_id {
         });
 }
 
-auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
+auto formatter::format_enum(const enum_expr& node, usize close_line) -> syntax::doc_id {
     std::vector<syntax::doc_id> head;
     head.emplace_back(doc_manager_.text("enum "));
 
@@ -1182,7 +1217,8 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
         const auto more_follows{i + 1 < total_enums ||
                                 (!node.members.empty() || !node.tests.empty()) ||
                                 !node.cfg_groups.empty()};
-        const auto trailing{consume_trailing_comment(end_line)};
+        const auto next{i + 1 < variants.size() ? variant_start_line(i + 1) : close_line};
+        const auto trailing{consume_own_trailing(end_line, next)};
         if (more_follows || trailing != doc_manager_.nil()) {
             enum_doc = doc_manager_.concat({enum_doc, doc_manager_.text(",")});
         } else {
@@ -1912,8 +1948,8 @@ auto formatter::visit(node_id, const do_while_loop_expr& node) -> syntax::doc_id
     });
 }
 
-auto formatter::visit(node_id, const enum_expr& node) -> syntax::doc_id {
-    return format_enum(node);
+auto formatter::visit(node_id id, const enum_expr& node) -> syntax::doc_id {
+    return format_enum(node, ast_.end_location_of(id).line);
 }
 
 auto formatter::format_capture(const capture_t& capture, bool trailing_space) -> syntax::doc_id {
@@ -2776,8 +2812,8 @@ auto formatter::visit(node_id id, const struct_expr& node) -> syntax::doc_id {
     return format_struct(node, ast_.end_location_of(id).line);
 }
 
-auto formatter::visit(node_id, const union_expr& node) -> syntax::doc_id {
-    return format_union(node);
+auto formatter::visit(node_id id, const union_expr& node) -> syntax::doc_id {
+    return format_union(node, ast_.end_location_of(id).line);
 }
 
 auto formatter::visit(node_id id, const interface_expr& node) -> syntax::doc_id {
@@ -2904,10 +2940,10 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
     const auto& block_end{ast_.end_location_of(id)};
     const bool  writes_comptime{node.is_comptime && !std::exchange(label_wrote_comptime_, false)};
 
-    // A comment after a one-line block's `}` trails the block, not its opening brace
-    auto header_trailing{block_end.line > block_start.line
-                             ? consume_trailing_comment(block_start.line)
-                             : doc_manager_.nil()};
+    // A comment after what follows the brace on its line trails that, a lone `}` included
+    const auto first_line{
+        node.statements.empty() ? block_end.line : ast_.location_of(*node.statements.front()).line};
+    auto header_trailing{consume_own_trailing(block_start.line, first_line)};
 
     std::vector<syntax::doc_id> body;
     stdx::option<node_id>       previous;
@@ -2943,8 +2979,8 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
 
         auto stmt_doc{format(stmt)};
         // A comment on the closing brace's line follows the brace, as a `///` there must
-        const auto trailing{stmt_end.line < block_end.line ? consume_trailing_comment(stmt_end.line)
-                                                           : doc_manager_.nil()};
+        const auto trailing{consume_own_trailing(
+            stmt_end.line, i + 1 < stmts.size() ? stmt_start_line(i + 1) : block_end.line)};
         if (trailing != doc_manager_.nil()) {
             stmt_doc = doc_manager_.concat({stmt_doc, trailing});
         }
@@ -3314,11 +3350,11 @@ auto formatter::visit(explicit_type_id id, const struct_expr& node) -> syntax::d
 }
 
 auto formatter::visit(explicit_type_id id, const enum_expr& node) -> syntax::doc_id {
-    return with_modifier(id, format_enum(node));
+    return with_modifier(id, format_enum(node, ast_.end_location_of(id).line));
 }
 
 auto formatter::visit(explicit_type_id id, const union_expr& node) -> syntax::doc_id {
-    return with_modifier(id, format_union(node));
+    return with_modifier(id, format_union(node, ast_.end_location_of(id).line));
 }
 
 auto formatter::visit(explicit_type_id id, const interface_expr& node) -> syntax::doc_id {

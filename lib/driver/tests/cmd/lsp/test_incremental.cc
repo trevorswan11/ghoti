@@ -390,14 +390,6 @@ class edited_workspace {
         return file.parent_path() == path("") || opened_.contains(file);
     }
 
-    // Whether a file the editor has open doesn't parse as it is now
-    [[nodiscard]] auto has_unparsed(lsp::analysis_snapshot& snapshot) const -> bool {
-        return std::ranges::any_of(opened_, [&](const auto& file) {
-            const auto module{snapshot.module_of(file)};
-            return module && !module->parse_diagnostics.empty();
-        });
-    }
-
     auto compare_uses(lsp::analysis_snapshot& layered,
                       lsp::analysis_snapshot& fresh,
                       const lsp::base_layer&  base) -> void {
@@ -425,13 +417,7 @@ class edited_workspace {
                 if (!wanted.definition) { continue; }
                 // Kept analysis may instantiate generics a fresh one skips, finding more uses
                 const auto layered_uses{uses_outside(layered, *wanted.definition, base)};
-                auto       fresh_uses{uses_outside(fresh, *wanted.definition, base)};
-                // How much is read of what imports a file that doesn't parse depends on the order
-                if (has_unparsed(fresh)) {
-                    const auto own{fmt::format("{}:", file.filename().string())};
-                    std::erase_if(fresh_uses,
-                                  [&](const auto& use) { return !use.starts_with(own); });
-                }
+                const auto fresh_uses{uses_outside(fresh, *wanted.definition, base)};
                 INFO("layered uses: " << fmt::format("{}", fmt::join(layered_uses, ", ")));
                 INFO("fresh uses:   " << fmt::format("{}", fmt::join(fresh_uses, ", ")));
                 CHECK(std::ranges::includes(layered_uses, fresh_uses));

@@ -2916,3 +2916,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a generic function given to a `dyn Fn(): T` with too few parameters for it crashed the compiler
 - Fixed: an impl like `impl(E: type) From(E) for Code {}` that lacks a method of its interface, writes it with no body or gives it another signature was reported only where that method was called by name, and a `?` that needed its `from` crashed the compiler
 - Fixed: a function with an arm that a known condition skips, whose value the compiler could tell is out of range, as in `if (false) { let y = @as(u8, 300); }`, was accepted with a `return` missing elsewhere in it
+- A type declared inside a method can have methods that take `self`, which was an error as it hid the outer one
+- Fixed: `ghoti fmt` refused a file whose `// ghoti fmt: off` region ends on the line that closes what holds it, as it wrote the rest of that line twice
+- Fixed: `ghoti fmt` moved a comment to the first of several statements, fields or variants on its line, and it stays with the last
+- Fixed: find-references, rename and go-to-definition missed what generic code names through a module or a type when nothing instantiates it, which is also all of what uses a file while its braces don't match

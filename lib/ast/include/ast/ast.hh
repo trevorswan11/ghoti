@@ -284,6 +284,13 @@ class AST {
         return nodes_.ids;
     }
 
+    // Calls `visit` with the `Data` of every explicit type that holds it
+    template <typename Data, typename Visit> constexpr auto each_type(Visit&& visit) const -> void {
+        for (const auto& type : explicit_types_.pool) {
+            if (const auto held{type->template as_opt<Data>()}) { visit(*held); }
+        }
+    }
+
     // Every node holding `Data`, in creation order
     template <NodeData Data> [[nodiscard]] constexpr auto nodes_of() const noexcept {
         return nodes_.ids | std::views::filter([](node_id id) { return id.template is<Data>(); });

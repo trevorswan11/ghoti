@@ -36,6 +36,7 @@
 #include "sema/cfg_evaluator.hh"
 #include "sema/context.hh"
 #include "sema/sema.hh"
+#include "sema/unread_names.hh"
 #include "sema/unused.hh"
 #include "sema/warnings.hh"
 #include "support/diagnostic.hh"
@@ -335,6 +336,8 @@ auto analysis_session::record(sema::outcome&                          out,
         checked_.insert(item.source.get());
         if (!tested && in_library(*item.source)) { untested_.insert(item.source.get()); }
     }
+    // What no analysis reached is found from the names above, in any of the modules
+    for (auto& item : lowered) { sema::index_unread_names(*item.source, manager_); }
 
     // A parent's module is sealed, so what this analysis found in it is kept beside it
     const auto shown_by{[&](const auto& d) -> stdx::option<mod::module_t&> {

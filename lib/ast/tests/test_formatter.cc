@@ -1767,6 +1767,46 @@ TEST_CASE("formatter keeps aligned fields, variants and members inside fmt off")
     round_trips(members);
 }
 
+TEST_CASE("formatter leaves a comment with the last of what shares its line") {
+    CHECK(format_source("const  a = 1;const  b = 2; // end\n") ==
+          "const a = 1;\nconst b = 2; // end\n");
+    CHECK(format_source("const f = fn(): void { g(1); g(2); // tail\n};\n") ==
+          "const f = fn(): void {\n    g(1);\n    g(2); // tail\n};\n");
+    CHECK(format_source("const S = struct {\n    a: i32, b: i32, // both\n    c: i32,\n};\n") ==
+          "const S = struct {\n    a: i32,\n    b: i32, // both\n    c: i32,\n};\n");
+    CHECK(format_source("const E = enum {\n    a, b, // both\n    c,\n};\n") ==
+          "const E = enum {\n    a,\n    b, // both\n    c,\n};\n");
+    // One after the closing brace is no part of what the braces hold
+    for (const std::string_view closed : {"const T = struct { x: i32 }; // end\n",
+                                          "const U = union(enum) { x: i32 }; // end\n",
+                                          "const E = enum { a, b }; // end\n"}) {
+        CHECK(format_source(closed) == closed);
+    }
+}
+
+TEST_CASE("formatter keeps a region up to the bracket that closes what holds it") {
+    constexpr std::string_view kept{"const S = struct {\n"
+                                    "    // ghoti fmt: off\n"
+                                    "    d:  fn(a:  i32): i32,\n"
+                                    "};\n\n"
+                                    "const T = struct { x: i32 }; // end\n"};
+    CHECK(format_source("const S = struct {\n"
+                        "    // ghoti fmt: off\n"
+                        "    d:  fn(a:  i32): i32,  };const  T = struct {  x: i32 }; // end\n") ==
+          kept);
+    round_trips(kept);
+
+    constexpr std::string_view body{"const f = fn(): i32 {\n"
+                                    "    // ghoti fmt: off\n"
+                                    "    return  1;\n"
+                                    "};\n\n"
+                                    "const a = 2;\n"};
+    CHECK(format_source("const f = fn(): i32 {\n"
+                        "    // ghoti fmt: off\n"
+                        "    return  1; };  const  a = 2;\n") == body);
+    round_trips(body);
+}
+
 TEST_CASE("formatter treats fmt off markers that aren't on their own line as comments") {
     CHECK(format_source("const  a = 1; // ghoti fmt: off\nconst  b = 2;\n") ==
           "const a = 1; // ghoti fmt: off\nconst b = 2;\n");

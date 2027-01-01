@@ -887,10 +887,11 @@ auto generator::lower_function(ast::node_id                             id,
             if (fn.self->region) { name_region(added, *fn.self->region); }
             DISCARD(declare(name,
                             location_of(fn.self->name),
-                            {.kind      = binding_kind::VALUE,
-                             .value     = added,
-                             .name_node = ast::node_id{fn.self->name},
-                             .drops     = fn.self->modifier.is_value()},
+                            {.kind        = binding_kind::VALUE,
+                             .value       = added,
+                             .name_node   = ast::node_id{fn.self->name},
+                             .is_receiver = true,
+                             .drops       = fn.self->modifier.is_value()},
                             bodyless));
             note_declared(ast::node_id{fn.self->name});
         }
