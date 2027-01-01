@@ -287,6 +287,8 @@ class analyzer {
     auto bind(inst_id param, operand value) -> void;
     // Analyzes one instruction of a signature body that isn't a parameter
     [[nodiscard]] auto prepare(inst_id inst) -> result<void>;
+    // Analyzes what an `impl` bound of `func` still lacks, reporting why it can't be read
+    [[nodiscard]] auto prepare_bound(inst_id func, ref bound) -> result<void>;
     // The operand a signature's instruction produced
     [[nodiscard]] auto value_of(ref r, const source& src) -> result<operand>;
     // Analyzes what follows as declared in `n`'s namespace, reading its captures

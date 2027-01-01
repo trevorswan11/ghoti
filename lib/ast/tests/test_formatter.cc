@@ -2384,6 +2384,12 @@ TEST_CASE("An integer literal in an impl head keeps apart from the dot with a sp
     round_trips("impl 0 .X for 1 .Y {}");
 }
 
+TEST_CASE("An integer literal after `impl` in a signature keeps apart from the dot with a space") {
+    round_trips("const f = fn(it: impl 0x1F .X): i32;");
+    round_trips("const f = fn(): impl 0x1F .X;");
+    round_trips("const f = fn(it: impl (0x1F .X + 0 .Y)): i32;");
+}
+
 TEST_CASE("A comment after a one-line block's `}` stays after it as the block breaks (#725)") {
     CHECK(helpers::format_source("const f = fn(): i32 { return 1; }; /// t\n") ==
           "const f = fn(): i32 {\n    return 1;\n}; /// t\n");

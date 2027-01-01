@@ -585,4 +585,23 @@ TEST_CASE("A type passed on through a run-time pack isn't known") {
                           sema::error::COMPILE_TIME_ONLY_VALUE));
 }
 
+TEST_CASE("A bound that names something missing in a module is reported, not read again") {
+    const auto bound{GENERATE(as<std::string_view>{}, "m.Gone(Item = i32)", "m.Gone")};
+    CAPTURE(bound);
+    CHECK(
+        helpers::raised(fmt::format("import \"m.gh\" as m;\n"
+                                    "const total = fn(it: impl {}): i32 {{ _ = it; return 0; }};\n"
+                                    "pub const main = fn(): i32 {{ return total(0); }};\n",
+                                    bound),
+                        sema::error::UNDECLARED_IDENTIFIER,
+                        {{.path = "m.gh", .source = "pub const N = 1;\n"}}));
+}
+
+TEST_CASE("A constructor given a type in a pack keeps it apart from a value") {
+    CHECK(helpers::raised("const Make = (fn(xs...): auto {})(interface {});\n"
+                          "const S = struct {};\n"
+                          "impl Make for S {}\n",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

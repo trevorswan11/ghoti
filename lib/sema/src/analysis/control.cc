@@ -370,7 +370,8 @@ auto analyzer::analyze_block(inst_id inst) -> result<operand> {
     targets_.pop_back();
     const auto flowed{TRY(out)};
     if (!t.exit) { return flowed.yielded.value_or(void_value()); }
-    if (flowed.yielded && !terminated()) { arrive(t, *flowed.yielded, src); }
+    // Its end may be reached as well as its `break`s
+    if (!terminated()) { arrive(t, flowed.yielded.value_or(void_value()), src); }
     return finish_merge(t.arrivals, *t.exit, src);
 }
 

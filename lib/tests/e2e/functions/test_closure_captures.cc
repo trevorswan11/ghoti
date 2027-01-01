@@ -461,4 +461,46 @@ TEST_CASE("A `mut x` capture keeps its state across calls through a parameter (#
     )") == 4);
 }
 
+TEST_CASE("A closure inside changes the copy its enclosing closure keeps of a `let`") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let m = 5;
+            let owner = fn(): i32 |mut m| {
+                let add = fn(): void { m += 1; };
+                let more = fn(): void |&mut m| { m += 10; };
+                add();
+                more();
+                return m;
+            };
+            return owner() + owner() + m;
+        };
+    )") == 48);
+}
+
+TEST_CASE("What is known at compile time has no copy for a closure to change") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let m = fn(): i32 { return 1; };
+            let owner = fn(): i32 |mut m| {
+                let inner = fn(): i32 |&mut m| { return m(); };
+                return inner();
+            };
+            return owner();
+        };
+    )",
+                          sema::error::ILLEGAL_CLOSURE_CAPTURE));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            const m: i32 = 5;
+            let owner = fn(): i32 |mut m| {
+                let add = fn(): void |&mut m| { m += 1; };
+                add();
+                return m;
+            };
+            return owner();
+        };
+    )",
+                          sema::error::ILLEGAL_CLOSURE_CAPTURE));
+}
+
 } // namespace ghoti::tests

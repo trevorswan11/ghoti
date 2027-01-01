@@ -503,4 +503,18 @@ TEST_CASE("an async fn that awaits itself is an error, since its frame would hol
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("`@TypeOf` asks an async body's operand for its type alone") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const twice = async fn(x: i32): i32 { return x * 2; };
+        const part = fn(x: i32): builtin.Option(i32) { return if (x > 0) .some(x) else .none; };
+        const go = async fn(): builtin.Option(i32) {
+            const Awaited = @TypeOf(twice(1).await);
+            const Unwrapped = @TypeOf(part(1)?);
+            let y: Awaited = part(4)?;
+            return .some(y + twice(3).await + @as(i32, @sizeOf(Unwrapped)));
+        };
+        pub const main = fn(): i32 { return run(go()).unwrap_or(1); };
+    )")) == 14);
+}
+
 } // namespace ghoti::tests

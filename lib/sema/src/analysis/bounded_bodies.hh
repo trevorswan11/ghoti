@@ -3,7 +3,10 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -82,6 +85,8 @@ namespace comp {
 
 class bounded_bodies {
   public:
+    using literals = std::vector<std::pair<gsl::not_null<const unit*>, inst_id>>;
+
     explicit bounded_bodies(compilation& c) noexcept : c_{c} {}
 
     // A new stand-in for the type parameter `name` of the generic `generic`
@@ -103,6 +108,8 @@ class bounded_bodies {
     auto add_bound(stand_in_info& info, types::type& iface, const source& at) -> void;
     // Says whether a check judges `info`'s uses, which an unbounded parameter's it doesn't
     auto set_dependent(stand_in_info& info, bool dependent) -> void;
+    // The literals whose bodies are being checked, outermost first
+    [[nodiscard]] auto in_check() noexcept -> literals&;
     // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
     auto check_bounded_body(generic_fn& g) -> void;
     // A type the check knows nothing about, whose uses aren't judged

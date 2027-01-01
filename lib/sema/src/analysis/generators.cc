@@ -453,6 +453,8 @@ auto generators::finish_async(const operand& output, const source& src) -> resul
 }
 
 auto generators::mark_finished() -> void {
+    // An operand only asked for its type, as in `@TypeOf(f()?)`, has no frame to finish
+    if (a_.scratch_) { return; }
     store_finished(a_.builder_, a_.comp_, *a_.gir_fn_->get_params().front());
 }
 
@@ -598,6 +600,12 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
             sema::error::TYPE_MISMATCH,
             fmt::format("'{}' isn't a `builtin.Future`, so `.await` can't wait for it",
                         ctx.type_display_name(future_type)));
+    }
+
+    // One only asked for its type polls nothing, and has no context to poll with
+    if (a_.scratch_) {
+        const gir::value result{a_.builder_.emit_alloca(*output), *output};
+        return operand{gir::value{a_.builder_.emit_load(result, *output), *output}};
     }
 
     // The output arrives by a poll, or by a cancellation the future finished anyway

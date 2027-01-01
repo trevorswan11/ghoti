@@ -1326,4 +1326,21 @@ TEST_CASE("A generic method of a ctor instance reads the instance's own constant
     )") == 96);
 }
 
+TEST_CASE("A type constructor is named by a member of the type it makes") {
+    CHECK(helpers::compile_and_run(R"(
+        const Wrap = fn(comptime T: type): type {
+            return struct {
+                x: T,
+                pub const Again = Wrap;
+                pub const get = fn(&self): &T { return &self.x; };
+            };
+        };
+        pub const main = fn(): i32 {
+            let w: Wrap(i32) = .{ .x = 4 };
+            let v: Wrap(i32).Again(u8) = .{ .x = 3 };
+            return w.get() + @as(i32, v.get());
+        };
+    )") == 7);
+}
+
 } // namespace ghoti::tests

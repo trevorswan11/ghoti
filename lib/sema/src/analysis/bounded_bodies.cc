@@ -243,6 +243,8 @@ auto comp::bounded_bodies::facts_of(const types::type& subject) const
     return found;
 }
 
+auto comp::bounded_bodies::in_check() noexcept -> literals& { return c_.bodies_in_check_; }
+
 auto comp::bounded_bodies::check_bounded_body(generic_fn& g) -> void {
     // A parameterized impl's or type's own check covers its methods
     const bool made{g.impl    ? !g.impl->params.empty()
@@ -373,6 +375,13 @@ auto comp::bounded_bodies::bound_by_clause(analyzer&                    sig,
 }
 
 auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<void> {
+    // One that a type it makes names, as `const Again = Wrap;` in `Wrap`, is being checked already
+    auto&           in_check{comp::bounded_bodies{a_.comp_}.in_check()};
+    const std::pair literal{g.owner, g.func};
+    if (std::ranges::contains(in_check, literal)) { return {}; }
+    in_check.emplace_back(literal);
+    const auto done{gsl::finally([&] { in_check.pop_back(); })};
+
     const auto&   m{*g.owner->uir};
     const auto&   at_fn{m.src_of(g.func)};
     record_reader rec{m, m.data_of(g.func).pl.extra};

@@ -2888,3 +2888,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the compiler ran without end on a `where` clause that calls its own function, on a generic that calls itself with a longer type each time, and on `@splat` into a global array of billions of elements
 - Fixed: a call that spreads a tuple, as in `f(args...)`, left what a `@[releases]` parameter frees usable, and was refused where it left off defaults or gave a value for a `&T`
 - Fixed: a function type in parentheses that names `self`, as in `struct { x: (fn(self): i32) }`, crashed the compiler, as did a closure with a capture clause in a `@compiles` outside a function
+- Fixed: a labeled block whose end is reached as well as its `break`, as in `a: { if (c) { break :a; } f(); }`, crashed the compiler
+- Fixed: a closure inside another couldn't change the copy that `|mut x|` keeps of a plain `let`, and crashed the compiler instead
+- Fixed: `@TypeOf` of an `.await`, a `yield` or a `?` in an async or generator body crashed the compiler, as did a type constructor named by a member of the type it makes, and reading through an undefined pointer
+- A compile-time call that calls itself with the same arguments is reported at once, not once the recursion limit is reached
+- Fixed: generators held in each other's frames took twice as long to compile with each one added
+- Fixed: `ghoti fmt` refused a file with `impl` before a name on a hexadecimal literal

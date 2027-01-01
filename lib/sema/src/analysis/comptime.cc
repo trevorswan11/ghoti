@@ -105,6 +105,7 @@ auto compilation::over_unknown(const memo_key& call) -> bool {
                call.fn->bindings,
                [&](const auto& bound) { return bound.value && unknown(*bound.value); }) ||
            std::ranges::any_of(call.args, [&](ip::index arg) {
+               if (constants().is_type(arg)) { return unknown(arg); }
                const auto type{constants().value_at(arg).type};
                return !(type && type->get_kind() == types::type_kind::TYPE) && unknown(arg);
            });
@@ -169,6 +170,19 @@ auto compilation::call_comptime(const unit&            caller,
                       src,
                       sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
                       "Compile-time function recursion limit exceeded");
+    }
+
+    // One already running on the same arguments, whose memory nothing changed, runs the same way
+    const bool endless{!borrows && std::ranges::any_of(calls_, [&](const comptime_frame& frame) {
+        return !frame.impure && *frame.key == key;
+    }) && !(checking_bounds() && over_unknown(key))};
+    if (endless) {
+        return report(caller,
+                      src,
+                      sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                      fmt::format("Compile-time function recursion never ends, as '{}' calls "
+                                  "itself with the same arguments",
+                                  name));
     }
 
     calls_.emplace_back<comptime_frame>({

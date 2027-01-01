@@ -41,6 +41,7 @@
 #include "syntax/token_type.hh"
 #include "syntax/trvia.hh"
 #include <gsl/span>
+#include <gsl/util>
 
 namespace ghoti::ast {
 
@@ -1982,6 +1983,9 @@ auto formatter::format_param_type(explicit_type_id type, syntax::doc_id bound) -
 auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
     const auto impl_doc{[&](const std::vector<explicit_type_id>& interfaces,
                             const std::vector<region_name>&      regions) -> syntax::doc_id {
+        // An interface after `impl` can't start with a `(`, as an `impl`'s own can't
+        const auto outer{std::exchange(in_impl_head_, true)};
+        const auto restore{gsl::finally([&] { in_impl_head_ = outer; })};
         const auto is_callable{[](explicit_type_id iface) {
             return iface.get_kind() == explicit_type_kind::FUNCTION;
         }};

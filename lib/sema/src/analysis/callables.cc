@@ -735,8 +735,16 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                 address.emplace(slot->address);
                 held.emplace(*slot->type);
             }
-            ASSERT(address && held,
-                   "AstGen borrows only a `let mut` local or a copy the closure changes");
+            // The enclosing closure's `mut` copy of a function is the function, held nowhere
+            if (!address || !held) {
+                return a_.comp_.report(
+                    a_.u_,
+                    src,
+                    sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                    fmt::format("'{}' is known at compile time, so there is no copy of it for a "
+                                "closure to change",
+                                name));
+            }
             auto& captured{*held};
 
             // Called on only with methods that read it, it's a copy read where it's stored

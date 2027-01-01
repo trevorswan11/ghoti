@@ -1204,9 +1204,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         for (const auto& bound : bounds) {
             if (!bounds_param(bound, i) || !arg.is<method_set>()) { continue; }
             for (const auto listed : bound.interfaces) {
-                if (const auto named{as_inst(listed)}; named && !sig.values_.contains(*named)) {
-                    TRY(sig.prepare(*named));
-                }
+                TRY(sig.prepare_bound(g.func, listed));
                 TRY(pick_for(*TRY(sig.resolve_type(listed, param_src))));
             }
         }
@@ -2153,9 +2151,7 @@ auto analyzer::check_bound(analyzer&         sig,
     std::vector<held_bound> held;
     for (const auto interface_ref : bound.interfaces) {
         // A bound whose speculative read failed is read again, to report why
-        if (const auto named{as_inst(interface_ref)}; named && !sig.values_.contains(*named)) {
-            TRY(sig.prepare(*named));
-        }
+        TRY(sig.prepare_bound(g.func, interface_ref));
         const auto  interface{TRY(sig.value_of(interface_ref, m.src_of(param)))};
         const auto  index{comptime_value(interface)};
         const auto& pool{comp_.constants()};
@@ -2580,6 +2576,19 @@ auto analyzer::prepare(inst_id inst) -> result<void> {
     // The text of a string is read where it is used
     if (mod().tag_of(inst) == tag::str) { return {}; }
     values_.insert_or_assign(inst, TRY(analyze_inst(inst)));
+    return {};
+}
+
+auto analyzer::prepare_bound(inst_id func, ref bound) -> result<void> {
+    const auto named{as_inst(bound)};
+    if (!named || values_.contains(*named)) { return {}; }
+
+    // What it's made of comes before it, and may be what couldn't be read
+    record_reader rec{mod(), mod().data_of(func).pl.extra};
+    for (const auto inst : rec.body_field()) {
+        if (mod().tag_of(inst) != tag::param && !values_.contains(inst)) { TRY(prepare(inst)); }
+        if (inst == *named) { break; }
+    }
     return {};
 }
 
