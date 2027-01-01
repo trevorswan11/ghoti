@@ -42,7 +42,18 @@ pub import "node.gh" as node; // Public file import with alias` }
 	</pre>
 	<ul>
 		<li>The filepath given to the import should be relative to the asking file, <em>not</em> to a local project 'root'</li>
-		<li>Import statements can be used anywhere in your program, though they do not yield a value (hence why they are not called expressions)</li>
+		<li>
+			An import can be written at the top of a file, in any block, and among the members of a struct, union, enum or <code>{ "impl S { ... }" }</code>, but not in an <code>interface</code> or an <code>{ "impl I for S { ... }" }</code>
+			<ul>
+				<li>One in a block can be used from there to the end of the block, and takes no <code>pub</code>. One among a type's members is reached as <code>S.name</code> from other files when it is <code>pub</code></li>
+				<li>A file imported in several places is one module, so its types and globals are the same in each</li>
+				<li>The file has to exist even where the import never runs, unless a <code>{ "@cfg" }</code> leaves it out</li>
+			</ul>
+		</li>
+		<li>
+			An import is a statement, so it has no value. The name it gives can be given to another one, as in <code>const k = m;</code>, or chosen by an <code>if</code> known at compile time. A module has no type and can't be passed, returned or stored
+		</li>
+		<li><code>{ "test { import \"node.gh\"; }" }</code> runs the tests of <code>node.gh</code> with this file's, and needs no name. The import can be anywhere in the test</li>
 	</ul>
 	<h2>Library Import Declaration</h2>
 	<ul>

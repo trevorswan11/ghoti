@@ -2,6 +2,7 @@
 #include <fstream>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/ostream.h>
 
 #include "codegen/llvm_scope.hh"
@@ -260,6 +261,24 @@ TEST_CASE("test command execution") {
             )",
                        helper_file.path.filename().string());
         }
+
+        cmd::test_cmd cmd{{
+            .input_path = main_file,
+        }};
+        CHECK(!cmd.execute());
+    }
+
+    SECTION("An import inside a block or a function of a test is discovered") {
+        const codegen::llvm_scope scope;
+        const auto*    written{GENERATE("{{ import \"{}\"; }}",
+                                        "if (true) {{ import \"{}\"; }}",
+                                        "const f = fn(): void {{ import \"{}\" as _; }}; f();")};
+        const tempfile helper_file{"test_driver_helper_nested.gh"};
+        const tempfile main_file{"test_driver_main_nested.gh"};
+        const auto     name{helper_file.path.filename().string()};
+        std::ofstream{helper_file.path} << "test \"failing\" { @require(false); }";
+        std::ofstream{main_file.path} << "test { " << fmt::format(fmt::runtime(written), name)
+                                      << " }";
 
         cmd::test_cmd cmd{{
             .input_path = main_file,

@@ -645,6 +645,8 @@ auto analyzer::self_modifier_of(const unit& u, inst_id func) -> stdx::option<mod
 }
 
 auto analyzer::receiver_type(const operand& object) -> stdx::option<types::type&> {
+    // A module has names, and no methods an impl could give it
+    if (object.is<module_ref>()) { return stdx::none; }
     auto& type{type_of(object)};
     if (const auto pointee{types::pointee_of(type)}) {
         if (comp_.nominal_of(*pointee)) { return *pointee; }
