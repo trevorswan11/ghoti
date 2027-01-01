@@ -267,6 +267,19 @@ TEST_CASE("cfg: comparing an atom to an integer is a type error") {
     CHECK(out.has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
 }
 
+TEST_CASE("cfg: `testing` compares as the bool it is") {
+    CHECK(run_cfg("@cfg(testing == 0) { let x = 1; }")
+              .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK(run_cfg("@cfg(0 == testing) { let x = 1; }")
+              .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK(run_cfg("@cfg(testing < true) { let x = 1; }")
+              .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK_FALSE(run_cfg("@cfg(testing != (testing == false)) { let x = 1; }")
+                    .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+    CHECK_FALSE(run_cfg("@cfg(testing == true) { let x = 1; }")
+                    .has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));
+}
+
 TEST_CASE("cfg: ordered comparison on an enum atom is rejected") {
     constexpr std::string_view src{R"( @cfg(os < .linux) { let x = 1; } else { let y = 1; } )"};
     CHECK(run_cfg(src).has_code(sema::error::CFG_COMPARISON_TYPE_MISMATCH));

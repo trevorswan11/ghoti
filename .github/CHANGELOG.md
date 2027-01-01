@@ -2922,3 +2922,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: find-references, rename and go-to-definition missed what generic code names through a module or a type when nothing instantiates it, which is also all of what uses a file while its braces don't match
 - `ghoti fmt` lays a file out once, where it started over after breaking a list. It no longer breaks a list when that wouldn't make the line fit, and keeps the arguments ahead of a hugged literal on its line
 - Fixed: a `///` after a `const` or `let` in a struct, union or enum whose value ends on a later line was an error, which `ghoti fmt` also ran into
+- Fixed: `testing` couldn't be compared in a `@cfg`, as in `@cfg (testing == true)`, and crashed the compiler
+- Fixed: an `unroll while` whose body has an error went on to its unroll limit, which took seconds where such loops are nested
+- Fixed: `ghoti fmt` moved a comment in what a `match` is on into its first arm, and refused the file for a `///` one

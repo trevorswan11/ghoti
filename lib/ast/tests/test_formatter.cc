@@ -1767,6 +1767,22 @@ TEST_CASE("formatter keeps aligned fields, variants and members inside fmt off")
     round_trips(members);
 }
 
+TEST_CASE("formatter keeps the comments in what is matched out of the arms") {
+    for (const std::string_view comment : {"// The field", "/// The field"}) {
+        const auto source{fmt::format("const f = fn(): void {{\n"
+                                      "    match (struct {{\n"
+                                      "        {}\n"
+                                      "        a: i32,\n"
+                                      "    }}) {{\n"
+                                      "        // The arm\n"
+                                      "        0 => {{}},\n"
+                                      "    }}\n"
+                                      "}};\n",
+                                      comment)};
+        CHECK(format_source(source) == source);
+    }
+}
+
 TEST_CASE("formatter keeps the doc after a member that it breaks over lines") {
     constexpr std::string_view source{
         "const S = struct {\n"

@@ -2545,6 +2545,12 @@ auto formatter::visit(node_id, const label_expr& node) -> syntax::doc_id {
 
 auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
     const auto& match_end{ast_.end_location_of(id)};
+    // Comments are taken in the order they're written, so those in the head come first
+    const auto head{doc_manager_.concat({
+        doc_manager_.text(node.is_comptime ? "match comptime (" : "match ("),
+        format(node.matcher),
+        doc_manager_.text(") "),
+    })};
 
     std::vector<syntax::doc_id> arms;
     std::vector<syntax::doc_id> arm_trailers;
@@ -2588,11 +2594,6 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
     const auto dangling{brace_on_own_line
                             ? consume_dangling_comments(match_end.line, match_end.column - 1)
                             : doc_manager_.nil()};
-    const auto head{doc_manager_.concat({
-        doc_manager_.text(node.is_comptime ? "match comptime (" : "match ("),
-        format(node.matcher),
-        doc_manager_.text(") "),
-    })};
 
     // A comment isn't an arm, so it follows the last arm's comma rather than taking one itself
     if (dangling != doc_manager_.nil() && !arm_trailers.empty()) {

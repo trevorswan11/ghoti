@@ -1431,4 +1431,15 @@ TEST_CASE("A compile-time slice of what has no items says so") {
     CHECK(fmt::format("{}", run.out().diagnostics).contains("Can only index slices"));
 }
 
+TEST_CASE("An unrolled loop stops at the turn that has an error") {
+    const auto codes{helpers::analyze_rejected(R"(
+        pub const main = fn(): void {
+            comptime let mut i: usize = 0;
+            unroll while (i < 8) { let wrong: bool = i; _ = wrong; }
+        };
+    )")
+                         .codes()};
+    CHECK(codes == std::vector{sema::error::TYPE_MISMATCH});
+}
+
 } // namespace ghoti::tests
