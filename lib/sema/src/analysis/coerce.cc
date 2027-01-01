@@ -72,24 +72,6 @@ namespace {
 
 [[nodiscard]] auto is_poison(const types::type& t) noexcept -> bool { return t.is_poison(); }
 
-// Whether a view of `target` grants no write through it that `from` doesn't, at every level
-[[nodiscard]] auto writes_permitted(const types::type& from, const types::type& target) -> bool {
-    const auto inner{[](const types::type& t) -> stdx::option<const types::type&> {
-        if (const auto p{t.get_data().as_opt<types::pointer>()}) { return p->underlying; }
-        if (const auto r{t.get_data().as_opt<types::reference>()}) { return r->underlying; }
-        if (const auto s{t.get_data().as_opt<types::slice>()}) { return s->underlying; }
-        return stdx::none;
-    }};
-    const auto from_inner{inner(from)};
-    const auto target_inner{inner(target)};
-    if (!from_inner || !target_inner) { return true; }
-    // `mut?` takes either mutability, so it settles nothing here
-    if (!from.is_poly() && !target.is_poly() && from.is_constant() && !target.is_constant()) {
-        return false;
-    }
-    return writes_permitted(*from_inner, *target_inner);
-}
-
 } // namespace
 
 auto int_of(const ip::value& v) -> stdx::option<big_int> {
@@ -581,7 +563,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     }
     if (is_poison(from) || is_poison(target)) { return stdx::err{stop::POISON}; }
     if (types::is_same_unqualified(from, target)) {
-        if (!writes_permitted(from, target)) { return stdx::option<operand>{}; }
+        if (types::may_write_more(from, target)) { return stdx::option<operand>{}; }
         // An array's elements may view memory that must stay read-only in the copy
         if (from.get_kind() == types::type_kind::ARRAY && !types::is_assignable(from, target)) {
             return stdx::option<operand>{};
@@ -597,6 +579,20 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
             return operand{comp_.constants().intern(std::move(data), target)};
         }
         return op;
+    }
+
+    // A function value is one of every type that asks for more or promises less
+    const auto fn_from{from.get_data().as_opt<types::function>()};
+    const auto fn_target{target.get_data().as_opt<types::function>()};
+    if (fn_from && fn_target && fn_from->erased == fn_target->erased &&
+        types::is_fn_assignable(from, target)) {
+        if (const auto known{op.as_opt<ip::index>()}; known && !comp_.constants().is_type(*known)) {
+            auto data{comp_.constants().value_at(*known).data};
+            return operand{comp_.constants().intern(std::move(data), target)};
+        }
+        if (!is_comptime() && (op.is<gir::value>() || op.is<slot_value>())) {
+            return operand{gir::value{TRY(as_runtime(op, src)).data, target}};
+        }
     }
     if (auto fat{TRY(dyn_objects{*this}.coerce_to_dyn(op, target, src))}) {
         return std::move(*fat);

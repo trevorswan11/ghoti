@@ -2899,3 +2899,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: the compiler ran without end on a default method that declares a type deriving the method's own interface
 - Fixed: a closure in a block that gives a module-level constant its value crashed the compiler when a branch of an `if` or `match` gave what it captured
 - **Breaking:** an `impl` may not take a `&mut T` where the interface takes a `&T`, nor give a `&T` where it gives a `&mut T`, and a function value is held to the same. Either let safe code write to a constant
+- **Breaking:** a `&mut ^mut T` no longer converts to a `&mut ^T`, nor does any view that can be written through to one that says less of what it leads to. Storing a read-only pointer through it let safe code write to a constant. A `&^mut T` still converts to a `&^T`
+- Fixed: a local function that calls itself couldn't be given to a `comptime` parameter

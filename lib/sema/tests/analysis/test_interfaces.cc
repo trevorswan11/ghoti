@@ -1236,6 +1236,25 @@ TEST_CASE("An impl may not write through more than its interface gives it, nor g
     CHECK(codes(", x: []i32): &i32", ", _: []mut i32): &i32") == mismatch);
     CHECK(codes(", x: ^i32): &i32", ", _: ^mut i32): &i32") == mismatch);
 
+    // The same inside an array, and behind another view
+    CHECK(codes(", x: [1]^i32): &i32", ", _: [1]^mut i32): &i32") == mismatch);
+    CHECK(codes(", x: &^i32): &i32", ", _: &^mut i32): &i32") == mismatch);
+    // One could store a read-only pointer where the caller keeps one it writes through
+    CHECK(codes(", x: &mut ^mut i32): &i32", ", _: &mut ^i32): &i32") == mismatch);
+    // A `mut?` result may be written where its parameter may
+    CHECK(codes(", x: &mut? i32): &mut? i32", ", _: &mut? i32): &i32") == mismatch);
+
+    helpers::expect_accepted(R"(
+const I = interface {
+    pub const f = fn(&self, x: [1]^mut i32, y: &^mut i32): i32;
+    pub const g = fn<'a>(&self, x: &'a mut? i32): &'a i32;
+};
+const S = struct { v: i32 };
+impl I for S {
+    pub const f = fn(&self, x: [1]^i32, y: &^i32): i32 { return *(x[0]) + *(*y); };
+    pub const g = fn<'a>(&self, x: &'a mut? i32): &'a mut? i32 { return x; };
+}
+)");
     // One that asks for less, or gives more, does all the interface says
     helpers::expect_accepted(R"(
 const I = interface { pub const f = fn(&mut self, x: &mut i32): &i32; };

@@ -541,6 +541,20 @@ TEST_CASE("A function in a module-level constant's block may call itself by its 
             return fact(4) + known + generic(@as(i32, 3)) + both(2);
         };
     )") == 155);
+
+    // Handed on at compile time, where it is copied
+    CHECK(helpers::compile_and_run(R"(
+        const fact = blk: {
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else n * f(n - 1); };
+            break :blk f;
+        };
+        const run = fn(comptime f: auto): i32 { return f(4); };
+        pub const main = fn(): i32 {
+            const k: i32 = 2;
+            let local = fn(n: i32): i32 { return if (n < 2) k else n * local(n - 1); };
+            return run(fact) + run(local);
+        };
+    )") == 72);
 }
 
 } // namespace ghoti::tests

@@ -565,8 +565,10 @@ TEST_CASE("A VALUE capture loads once at env-construction and once at call time"
 }
 
 TEST_CASE("A closure in a probe outside a function has nothing to capture from") {
-    CHECK(helpers::raised("f(@compileErrors({ let n = 1; _ = fn(): i32 |&n| { return n; }; }));\n",
-                          sema::error::UNDECLARED_IDENTIFIER));
+    helpers::expect_accepted("comptime { @assert(@compileErrors({\n"
+                             "    let n = 1;\n"
+                             "    _ = fn(): i32 |&n| { return n; };\n"
+                             "})[0] == .illegal_closure_capture); }\n");
 }
 
 TEST_CASE("A function type written in parentheses has no `self`") {
@@ -616,6 +618,43 @@ TEST_CASE("A function value may not write through more than its type gives it, n
         };
     )")
               .built);
+}
+
+TEST_CASE("A stored function value converts to a type that asks for more") {
+    CHECK(built_source(R"(
+        const see = fn(x: &i32): void { _ = x; };
+        const both = fn(f: fn(x: &i32): void, d: dyn Fn(x: &i32): void): i32 {
+            let g: fn(x: &mut i32): void = f;
+            let h: dyn Fn(x: &mut i32): void = d;
+            let mut n: i32 = 4;
+            g(&mut n);
+            h(&mut n);
+            return n;
+        };
+        pub const main = fn(): i32 { return both(see, see); };
+    )")
+              .built);
+    CHECK(helpers::analyze_rejected(R"(
+        const put = fn(x: &mut i32): void { x = 9; };
+        const use = fn(f: fn(x: &mut i32): void): void { let g: fn(x: &i32): void = f; _ = g; };
+        pub const main = fn(): i32 { use(put); return 0; };
+    )")
+              .codes() == std::vector{sema::error::TYPE_MISMATCH});
+}
+
+TEST_CASE("A function value taken or given by another is held to what it is used for") {
+    // `outer` calls what it takes with a `&mut i32`, which `inner` may ask less of
+    const auto program{[](std::string_view outer, std::string_view wanted) {
+        return fmt::format(
+            "const outer = fn(f: fn(x: {}i32): void): void {{ _ = f; }};\n"
+            "const run = fn(g: fn(f: fn(x: {}i32): void): void): void {{ _ = g; }};\n"
+            "pub const main = fn(): i32 {{ run(outer); return 0; }};\n",
+            outer,
+            wanted);
+    }};
+    CHECK(built_source(program("&mut ", "&")).built);
+    CHECK(helpers::analyze_rejected(program("&", "&mut ")).codes() ==
+          std::vector{sema::error::TYPE_MISMATCH});
 }
 
 } // namespace ghoti::tests

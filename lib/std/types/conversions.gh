@@ -85,8 +85,10 @@ test TryFrom "a slice as long as an array with a sentinel" {
     let bytes: []u8 = "abcd";
     let four = ([4:0]u8).try_from(bytes)?;
     testing.expect_equal(four[0], 'a')?;
+    testing.expect_equal(four[3], 'd')?;
     testing.expect_equal(four[4], 0)?;
     const known = ([4:0]u8).try_from("abcd").unwrap();
+    testing.expect_equal(known[3], 'd')?;
     testing.expect_equal(known[4], 0)?;
     testing.expect_equal(([0:0]u8).try_from(bytes[0..0])?[0], 0)?;
     testing.expect_equal(([0]u8).try_from(bytes), .err(.wrong_length))?;

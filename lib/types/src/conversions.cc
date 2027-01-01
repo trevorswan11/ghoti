@@ -92,14 +92,51 @@ namespace {
     return view.is_poly() ? 1 : view.is_constant() ? 0 : 2;
 }
 
-// Whether a function of `a` takes all that `b` is given, and gives no less than `b` promises
-[[nodiscard]] auto keeps_access(const types::function& a, const types::function& b) noexcept
+// What counts as gaining access
+struct access_rules {
+    // A `mut?` may stand for either, where a call settles which
+    bool settles_poly{false};
+    // What a writable view leads to is a slot others read, which may hold no less than they expect
+    bool keeps_slots{true};
+};
+
+// Whether a `from` used as a `to` could write what it couldn't, `exact` inside a writable view
+[[nodiscard]] auto
+gains_access(const type& from, const type& to, access_rules rules, bool exact) noexcept -> bool {
+    if (from == to || from.get_kind() != to.get_kind()) { return false; }
+    // Whether `from` or what it leads to gains it, for a kind whose data is an `Of`
+    const auto within{[&]<typename Of>(bool is_view) {
+        bool inner{exact};
+        if (is_view) {
+            const auto had{access_of(from)};
+            const auto has{access_of(to)};
+            const bool settled{rules.settles_poly && (had == 1 || has == 1)};
+            if (!settled && (has > had || (exact && has < had))) { return true; }
+            inner = exact || (rules.keeps_slots && has > 0);
+        }
+        const auto a{from.get_data().as_opt<Of>()};
+        const auto b{to.get_data().as_opt<Of>()};
+        return a && b && gains_access(a->underlying, b->underlying, rules, inner);
+    }};
+    switch (from.get_kind()) {
+    case type_kind::POINTER:   return within.template operator()<types::pointer>(true);
+    case type_kind::REFERENCE: return within.template operator()<types::reference>(true);
+    case type_kind::SLICE:     return within.template operator()<types::slice>(true);
+    case type_kind::ARRAY:     return within.template operator()<types::array>(false);
+    default:                   return false;
+    }
+}
+
+// Whether two functions ask and give the same access, each able to stand for the other
+[[nodiscard]] auto same_access(const types::function& a, const types::function& b) noexcept
     -> bool {
-    return std::ranges::none_of(std::views::zip(b.params, a.params),
-                                [](const auto& pair) {
-                                    return gains_access(*std::get<0>(pair), *std::get<1>(pair));
-                                }) &&
-           !gains_access(a.return_type, b.return_type);
+    const auto same{[](const type& x, const type& y) {
+        return !gains_access(x, y, {}, false) && !gains_access(y, x, {}, false);
+    }};
+    return std::ranges::all_of(
+               std::views::zip(a.params, b.params),
+               [&](const auto& pair) { return same(*std::get<0>(pair), *std::get<1>(pair)); }) &&
+           same(a.return_type, b.return_type);
 }
 
 [[nodiscard]] auto same_signature(const types::function& a,
@@ -205,6 +242,11 @@ auto cast_rejection_reason(const type&                        from,
                            const type&                        to,
                            u32                                ptr_bits,
                            stdx::option<const type_name_map&> names) -> stdx::option<std::string> {
+    if (is_same_unqualified(from, to) && may_write_more(from, to) &&
+        !gains_access(from, to, {.settles_poly = true, .keeps_slots = false}, false)) {
+        return std::string{"a write through it could store what may only be read where its owner "
+                           "expects what may be written"};
+    }
     if (is_same_unqualified(from, to) || is_implicit_widenable(from, to)) { return stdx::none; }
 
     // The same signature called another way, which only a trampoline into a `dyn Fn` bridges
@@ -444,8 +486,7 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
         const auto f_a{a.get_data().as_opt<types::function>()};
         const auto f_b{b.get_data().as_opt<types::function>()};
         if (!f_a || !f_b) { return a == b; }
-        return f_a->erased == f_b->erased && is_same_fn_signature(a, b) &&
-               keeps_access(*f_a, *f_b) && keeps_access(*f_b, *f_a);
+        return f_a->erased == f_b->erased && is_same_fn_signature(a, b) && same_access(*f_a, *f_b);
     }
     default:
         // `c_longdouble` is its own type, apart from the float it's sized as
@@ -454,22 +495,26 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
     }
 }
 
-auto gains_access(const type& from, const type& to) noexcept -> bool {
-    if (from == to || from.get_kind() != to.get_kind()) { return false; }
-    // Whether `from` or what it leads to gains it, for a kind whose data is an `Of`
-    const auto within{[&]<typename Of>(bool is_view) {
-        if (is_view && access_of(to) > access_of(from)) { return true; }
-        const auto a{from.get_data().as_opt<Of>()};
-        const auto b{to.get_data().as_opt<Of>()};
-        return a && b && gains_access(a->underlying, b->underlying);
-    }};
-    switch (from.get_kind()) {
-    case type_kind::POINTER:   return within.template operator()<types::pointer>(true);
-    case type_kind::REFERENCE: return within.template operator()<types::reference>(true);
-    case type_kind::SLICE:     return within.template operator()<types::slice>(true);
-    case type_kind::ARRAY:     return within.template operator()<types::array>(false);
-    default:                   return false;
+auto serves_as(const type& from, const type& to) noexcept -> bool {
+    if (from == to) { return true; }
+    const auto f_from{from.get_data().as_opt<types::function>()};
+    const auto f_to{to.get_data().as_opt<types::function>()};
+    if (f_from && f_to) { return f_from->erased == f_to->erased && is_fn_assignable(from, to); }
+
+    // A `^fn` is the function itself, where a pointer to memory holding one is a slot
+    const auto p_from{from.get_data().as_opt<types::pointer>()};
+    const auto p_to{to.get_data().as_opt<types::pointer>()};
+    if (p_from && p_to && !p_from->to_fn_slot && !p_to->to_fn_slot &&
+        p_from->underlying.get_kind() == type_kind::FUNCTION &&
+        p_to->underlying.get_kind() == type_kind::FUNCTION) {
+        return (!from.is_constant() || to.is_constant()) &&
+               serves_as(p_from->underlying, p_to->underlying);
     }
+    return is_same_unqualified(from, to) && !gains_access(from, to, {}, false);
+}
+
+auto may_write_more(const type& from, const type& to) noexcept -> bool {
+    return gains_access(from, to, {.settles_poly = true}, false);
 }
 
 auto is_same_fn_signature(const type& a, const type& b) noexcept -> bool {
@@ -486,7 +531,17 @@ auto is_fn_assignable(const type& src, const type& dest) noexcept -> bool {
     if (f_src->erased && !f_dest->erased) { return false; }
     // A trampoline cannot forward C varargs, but it calls code of any convention
     if (f_dest->erased && f_src->is_variadic) { return false; }
-    return same_signature(*f_src, *f_dest, !f_dest->erased) && keeps_access(*f_src, *f_dest);
+    if ((!f_dest->erased && f_src->conv != f_dest->conv) ||
+        f_src->is_variadic != f_dest->is_variadic ||
+        f_src->params.size() != f_dest->params.size()) {
+        return false;
+    }
+    // It takes all that a caller of `dest` gives, and gives no less than `dest` promises
+    return std::ranges::all_of(std::views::zip(f_dest->params, f_src->params),
+                               [](const auto& pair) {
+                                   return serves_as(*std::get<0>(pair), *std::get<1>(pair));
+                               }) &&
+           serves_as(f_src->return_type, f_dest->return_type);
 }
 
 auto is_assignable(const type& src, const type& dest) noexcept -> bool {
@@ -531,6 +586,7 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
 
     if (src_kind == dest_kind) {
         if (is_numeric(src_kind)) { return is_same_unqualified(src, dest); }
+        if (may_write_more(src, dest)) { return false; }
         switch (src_kind) {
         case type_kind::BOOL:
         case type_kind::VOID_:

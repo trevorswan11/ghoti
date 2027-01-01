@@ -969,8 +969,7 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
         const auto wanted{eval(param.body_field())};
         if (!wanted) { break; }
         // A caller gives what the interface asks for, which the impl may not write through more
-        if (!types::is_same_unqualified(*wanted, *got->params[p]) ||
-            types::gains_access(*wanted, *got->params[p])) {
+        if (!types::serves_as(*wanted, *got->params[p])) {
             return differs(fmt::format("parameter {} type", p - first + 1));
         }
     }
@@ -982,8 +981,7 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
         return differs(fmt::format("kind, which must be `{} fn`,", keywords_of(*kind)));
     }
     const auto& compared{kind && made ? *made->yields : got->return_type};
-    if (const auto wanted{eval(ret)}; wanted && (!types::is_same_unqualified(*wanted, compared) ||
-                                                 types::gains_access(compared, *wanted))) {
+    if (const auto wanted{eval(ret)}; wanted && !types::serves_as(compared, *wanted)) {
         return differs("return type");
     }
     return stdx::none;

@@ -327,10 +327,14 @@ auto compilation::comptime_copy(const instance&                fn,
         const bool           holds{std::ranges::any_of(
             captures, [&](ip::index capture) { return holds_memory(constants(), capture); })};
         const member_context member{
-            .captures  = std::move(captures),
-            .self_type = fn.self_type,
-            .scope     = fn.scope,
-            .symbol    = lasting_name(symbol),
+            .captures      = std::move(captures),
+            .pack_captures = fn.pack_captures,
+            .self_capture  = fn.env ? fn.env->self_slot : fn.self_capture,
+            .self_type     = fn.self_type,
+            .scope         = fn.scope,
+            .impl          = fn.impl,
+            .bounds        = fn.bounds,
+            .symbol        = lasting_name(symbol),
         };
         const auto declared{TRY(declare_function(u, fn.decl, fn.func, member))};
         const auto copy{declared.as_opt<function_ref>()};
