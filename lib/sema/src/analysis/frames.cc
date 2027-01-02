@@ -115,9 +115,10 @@ auto comp::frames::resume_frame(u32            id,
     auto* const returns{frame.fn->return_type.get()};
     if (frame.gen->kind == frame_kind::ASYNC) { frame.fn->return_type = frame.gen->yields; }
 
+    auto started{true};
     if (frame.at == continuation::state::FRESH) {
         frame.at     = continuation::state::RUNNING;
-        frame.thread = stdx::box<stack_thread>::make([&c = c_, &frame, id](const std::stop_token&) {
+        frame.thread = stack_thread::try_start([&c = c_, &frame, id](const std::stop_token&) {
 #ifdef GHOTI_DEBUG
             stack_thread::name_current(fmt::format("ghoti-comptime-frame-{}", id));
 #else
@@ -135,17 +136,19 @@ auto comp::frames::resume_frame(u32            id,
             frame.at = continuation::state::FINISHED;
             frame.to_resumer.release();
         });
+        started = frame.thread != nullptr;
+        if (!started) { frame.at = continuation::state::FRESH; }
     } else {
         frame.at = continuation::state::RUNNING;
         frame.to_frame.release();
     }
-    frame.to_resumer.acquire();
+    if (started) { frame.to_resumer.acquire(); }
     frame.fn->return_type = returns;
     frame.limits          = c_.limits_;
     c_.limits_            = limits;
     // A finished frame's thread is done, so it's joined and the frame stops counting
     if (frame.at == continuation::state::FINISHED) {
-        frame.thread = stdx::box<stack_thread>{};
+        frame.thread.reset();
         frame.args.clear();
         --c_.live_frames_;
     }
@@ -154,6 +157,14 @@ auto comp::frames::resume_frame(u32            id,
     c_.calls_.erase(c_.calls_.begin() + static_cast<isize>(base), c_.calls_.end());
     c_.running_frame_      = outer_frame;
     c_.runtime_depth_base_ = outer_depth;
+    if (!started) {
+        return c_.report(caller,
+                         src,
+                         sema::error::COMPTIME_EVALUATION_FAILED,
+                         fmt::format("No room for the stack of another generator or future, with "
+                                     "{} live at compile time; finish some first",
+                                     c_.live_frames_ - 1));
+    }
     return frame.handed;
 }
 

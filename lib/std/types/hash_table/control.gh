@@ -553,10 +553,10 @@ test GenericGroup {
 test Group "loads unaligned" {
     @[align(16)] let mut buf: [32]u8 = @splat(0x00);
     buf[3] = 0xff;
-    buf[5] = 0x80;
+    buf[4] = 0x80;
     let g = Group.load(@ptrCast(^Tag, ^buf[1]));
     testing.expect_equal(g.match_empty().lowest_set_bit()?, 2)?;
-    testing.expect_equal(g.match_empty_or_deleted().leading_zeros(), Group.WIDTH - 5)?;
+    testing.expect_equal(g.match_empty_or_deleted().leading_zeros(), Group.WIDTH - 4)?;
 }
 
 /// Primary hash function, used to select the initial bucket to probe from.

@@ -705,7 +705,7 @@ test Allocator "crosses threads as a handle" {
         let a = testing.allocator;
         let mut bytes = a.alloc(u8, 4)?;
         bytes[0] = 7;
-        if (a.resize(bytes, 1uz << 40)) |grown| {
+        if (a.resize(bytes, 1uz << (@bitSizeOf(usize) - 2))) |grown| {
             a.free(grown);
             @fail("no allocation is that large");
         }

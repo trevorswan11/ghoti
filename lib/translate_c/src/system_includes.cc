@@ -99,9 +99,15 @@ auto add_darwin(std::vector<std::string>& out) -> void {
 // A Linux C library's headers, the target's multiarch directory before the shared one
 auto add_linux(std::vector<std::string>& out, const llvm::Triple& target) -> void {
     add_existing(out, "/usr/local/include");
-    const auto arch{target.getArchName().str()};
-    for (const auto environment : {"linux-gnu", "linux-musl"}) {
-        add_existing(out, std::filesystem::path{"/usr/include"} / (arch + "-" + environment));
+    std::vector<std::string> arches{target.getArchName().str()};
+    // Debian names every 32-bit x86 directory `i386`, whichever processor it builds for
+    if (target.getArch() == llvm::Triple::x86 && arches.front() != "i386") {
+        arches.emplace_back("i386");
+    }
+    for (const auto& arch : arches) {
+        for (const auto environment : {"linux-gnu", "linux-musl"}) {
+            add_existing(out, std::filesystem::path{"/usr/include"} / (arch + "-" + environment));
+        }
     }
     add_existing(out, "/usr/include");
 }

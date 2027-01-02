@@ -1086,7 +1086,8 @@ fn addArtifacts(
         },
     });
     // Deeply nested (or recursively instantiated) source recurses deeply through every pass
-    ghoti.stack_size = 64 * 1024 * 1024;
+    // Every thread reserves as much, and a 32-bit process has few addresses but smaller frames
+    ghoti.stack_size = if (target.result.ptrBitWidth() == 32) 32 * 1024 * 1024 else 64 * 1024 * 1024;
     config.llvm.linkSystemFrameworks(ghoti);
     if (config.stack_traces) {
         ghoti.root_module.addObject(b.addObject(.{
@@ -1401,6 +1402,22 @@ fn addPackageStep(b: *std.Build, config: struct {
     cxx_flags: []const []const u8,
     compressor: *std.Build.Step.Compile,
 }) !void {
+    const build_only = b.option(
+        bool,
+        "build-only",
+        "With `package`, compile every target without bundling or compressing it (default: false)",
+    ) orelse false;
+    if (build_only) {
+        const package_step = b.step("package", "Compile the artifacts of a new release for every target");
+        for (minimal_target_queries) |query| {
+            const dist = try addDistBuild(b, query, config.llvm, config.cxx_flags);
+            // Zig skips the link of an executable whose binary nothing asks for
+            dist.ghoti.getEmittedBin().addStepDependencies(package_step);
+            for (dist.resources) |resource| resource.source.addStepDependencies(package_step);
+        }
+        return;
+    }
+
     const packager: *stdx.Packager = .init(b, .{
         .compressor = config.compressor,
     });

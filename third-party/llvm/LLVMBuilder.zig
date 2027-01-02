@@ -4664,7 +4664,8 @@ fn llvmTriple(allocator: std.mem.Allocator, target: std.Target) []u8 {
 
     // LLVM requires ARCHITECTURE-VENDOR-OPERATING_SYSTEM-ENVIRONMENT
     return std.fmt.allocPrint(allocator, "{s}-{s}-{s}-{s}", .{
-        @tagName(arch),
+        // LLVM has no architecture called `x86`
+        if (arch == .x86) "i686" else @tagName(arch),
         blk: {
             if (os.isDarwin()) break :blk "apple";
             if (os == .ps4 or os == .ps5) break :blk "scei";

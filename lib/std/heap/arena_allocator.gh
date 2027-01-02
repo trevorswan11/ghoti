@@ -305,7 +305,7 @@ test ArenaAllocator "every alignment" {
     }
 
     // An alignment no block can satisfy fails instead of overflowing.
-    let huge = Alignment.from_byte_units(1uz << 62);
+    let huge = Alignment.from_byte_units(1uz << (@bitSizeOf(usize) - 1));
     testing.expect_equal(a.raw_alloc(1uz, huge, 0uz), .none)?;
 }
 

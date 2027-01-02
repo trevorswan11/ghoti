@@ -154,7 +154,6 @@ const MemoryBasicInformation = extern struct {
     base_address: ^mut opaque,
     allocation_base: ^mut opaque,
     allocation_protect: u32,
-    partition_id: u16,
     region_size: usize,
     state: u32,
     protect: u32,

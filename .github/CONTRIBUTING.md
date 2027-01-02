@@ -31,4 +31,4 @@ If you're looking to make a major change that isn't listed in the issue tracker,
     - Note that releases and their tags are immutable, so the tag is the release's permanent reference
 - Versioning should conform to semantic versioning
 
-You can test the release build process on your local machine by running `zig build package`.
+You can test the release build process on your local machine by running `zig build package`. With `-Dbuild-only` it compiles every target without bundling or compressing anything.

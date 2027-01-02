@@ -233,8 +233,9 @@ pub const TableLayout = struct {
 
         // Data that doesn't end on the control alignment is padded up to it
         let odd = new([3]u8).calculate_layout_for(4)?;
-        testing.expect_equal(odd.1, 16)?;
-        testing.expect_equal(odd.0.size, 16 + 4 + Group.WIDTH)?;
+        let data = std.mem.align_forward(12uz, Group.WIDTH);
+        testing.expect_equal(odd.1, data)?;
+        testing.expect_equal(odd.0.size, data + 4 + Group.WIDTH)?;
         testing.expect_equal(odd.0.align.to_byte_units(), Group.WIDTH)?;
     }
 
