@@ -1401,6 +1401,22 @@ fn addPackageStep(b: *std.Build, config: struct {
     cxx_flags: []const []const u8,
     compressor: *std.Build.Step.Compile,
 }) !void {
+    const build_only = b.option(
+        bool,
+        "build-only",
+        "With `package`, compile every target without bundling or compressing it (default: false)",
+    ) orelse false;
+    if (build_only) {
+        const package_step = b.step("package", "Compile the artifacts of a new release for every target");
+        for (minimal_target_queries) |query| {
+            const dist = try addDistBuild(b, query, config.llvm, config.cxx_flags);
+            // Zig skips the link of an executable whose binary nothing asks for
+            dist.ghoti.getEmittedBin().addStepDependencies(package_step);
+            for (dist.resources) |resource| resource.source.addStepDependencies(package_step);
+        }
+        return;
+    }
+
     const packager: *stdx.Packager = .init(b, .{
         .compressor = config.compressor,
     });
