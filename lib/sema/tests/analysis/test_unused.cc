@@ -256,12 +256,20 @@ pub const run = fn(): i32 {
     return 0;
 };
 )") == std::vector<std::string>{"lib", "local"});
+
+    // A type's own import is used through the type as well, in the file that declares it
+    CHECK(unused_of(R"(
+pub const Held = struct { import lib; import extra; };
+pub const n = Held.lib.one;
+)") == std::vector<std::string>{"extra"});
 }
 
 TEST_CASE("An import a test runs the tests of is only told to drop its name") {
     CHECK(unused_of("test { import lib; { import extra; } }").empty());
 
-    const auto found{analyzed("test { import lib as named; }", warning_level::WARN)};
+    const auto* written{GENERATE("test { import lib as named; }",
+                                 "test { const S = struct { import lib as named; }; _ = S; }")};
+    const auto  found{analyzed(written, warning_level::WARN)};
     REQUIRE(found.warnings.size() == 1);
     const auto fixes{found.warnings.begin()->get_fixes()};
     REQUIRE(fixes.size() == 1);

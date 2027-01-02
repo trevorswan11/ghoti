@@ -283,7 +283,22 @@ TEST_CASE("test command execution") {
         cmd::test_cmd cmd{{
             .input_path = main_file,
         }};
-        CHECK(!cmd.execute());
+        // What the runner exits with for a failing test, where not compiling has a code of its own
+        CHECK(UNWRAP_ERR(cmd.execute()) == static_cast<clap::error>(1));
+    }
+
+    SECTION("An import right after a test's `}` isn't one of the test's") {
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_adjacent.gh"};
+        const tempfile            main_file{"test_driver_main_adjacent.gh"};
+        std::ofstream{helper_file.path} << "test \"failing\" { @require(false); }";
+        std::ofstream{main_file.path}
+            << fmt::format("test {{}}import \"{}\" as _;", helper_file.path.filename().string());
+
+        cmd::test_cmd cmd{{
+            .input_path = main_file,
+        }};
+        CHECK(cmd.execute());
     }
 
     SECTION("A plain top-level import with a discardable (`as _`) alias is not discovered") {

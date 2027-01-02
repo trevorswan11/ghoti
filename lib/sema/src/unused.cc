@@ -40,13 +40,17 @@ class spellings {
         auto previous{syntax::token_type_t::END};
         for (const auto& token : tokens) {
             if (token.type == syntax::token_type_t::IDENT &&
-                previous != syntax::token_type_t::DOT && previous != syntax::token_type_t::IMPORT) {
+                previous != syntax::token_type_t::IMPORT) {
                 // `@"name"` uses the name it spells
                 const std::string_view name{
                     token.is_raw_identifier()
                         ? std::string_view{owned_.emplace_back(token.materialize_raw_identifier())}
                         : token.slice};
-                at_[name].emplace_back<source_location>({token.line, token.column});
+                if (previous == syntax::token_type_t::DOT) {
+                    members_.emplace(name);
+                } else {
+                    at_[name].emplace_back<source_location>({token.line, token.column});
+                }
             }
             previous = token.type;
         }
@@ -67,8 +71,14 @@ class spellings {
         return false;
     }
 
+    // Whether `name` is spelled after a `.` anywhere in the file
+    [[nodiscard]] auto used_as_member(std::string_view name) const -> bool {
+        return members_.contains(name);
+    }
+
   private:
     ankerl::unordered_dense::map<std::string_view, std::vector<source_location>> at_;
+    ankerl::unordered_dense::set<std::string_view>                               members_;
     std::deque<std::string>                                                      owned_;
 };
 
@@ -336,6 +346,8 @@ class finder {
         if (spelled_.used(named->second, at.start, local ? at.start : source_location{0, 0}, end)) {
             return;
         }
+        // A type's own import is reached through the type too
+        if (members_.contains(id.get_index()) && spelled_.used_as_member(named->second)) { return; }
         report(named->second, unused_kind::IMPORT, at, tested ? source_span{} : span_of(id));
         out_.back().aliased = import.alias.has_value();
     }
@@ -429,24 +441,26 @@ class finder {
             source_span               statement;
             stdx::option<source_span> around{};
         };
+        std::vector<source_span> tests;
+        for (const auto id : tree_.nodes_of<ast::test_stmt>()) { tests.emplace_back(span_of(id)); }
+        const auto tested{[&](const source_span& statement) {
+            return std::ranges::any_of(tests, [&](const source_span& test) {
+                return test.start <= statement.start && statement.end <= test.end;
+            });
+        }};
+
         std::vector<imported> found;
         for (const auto id : tree_.nodes_of<ast::import_stmt>()) {
             if (members_.contains(id.get_index())) {
-                unused_import(id, file_end_, false);
+                unused_import(id, file_end_, tested(span_of(id)));
             } else {
                 found.emplace_back<imported>({.id = id, .statement = span_of(id)});
             }
         }
         innermost_bodies(bodies, found);
 
-        std::vector<source_span> tests;
-        for (const auto id : tree_.nodes_of<ast::test_stmt>()) { tests.emplace_back(span_of(id)); }
         for (const auto& [id, statement, around] : found) {
-            if (!around) { continue; }
-            const bool tested{std::ranges::any_of(tests, [&](const source_span& test) {
-                return test.start <= statement.start && statement.end <= test.end;
-            })};
-            unused_import(id, around->end, tested);
+            if (around) { unused_import(id, around->end, tested(statement)); }
         }
     }
 

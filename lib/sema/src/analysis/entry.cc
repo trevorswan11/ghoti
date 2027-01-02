@@ -308,7 +308,7 @@ auto comp::entry::test_units() const -> std::vector<bool> {
             const auto         end{ast.end_location_of(block)};
             for (const auto& import : u.uir->imports()) {
                 const auto at{ast.location_of(import.node)};
-                if (!import.path || at < start || end < at) { continue; }
+                if (!import.path || at < start || at >= end) { continue; }
                 for (const auto& target : c_.units()) {
                     if (target.source->path != *import.path || found[target.index]) { continue; }
                     found[target.index] = true;
