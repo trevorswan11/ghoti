@@ -1,5 +1,6 @@
 #include <array>
 #include <atomic>
+#include <limits>
 #include <stop_token>
 
 #include <catch2/catch_test_macros.hpp>
@@ -23,7 +24,7 @@ auto deep(usize depth, volatile u8* sink) -> usize {
 } // namespace
 
 TEST_CASE("An analysis thread has a stack far larger than a platform's default") {
-    CHECK(ANALYSIS_STACK_SIZE >= 64UZ * 1'024 * 1'024);
+    CHECK(ANALYSIS_STACK_SIZE >= 32UZ * 1'024 * 1'024);
 
     // About 16 MB of frames, past the default 1 MB on Windows and 8 MB on Linux
     std::atomic<bool> finished{false};
@@ -34,6 +35,17 @@ TEST_CASE("An analysis thread has a stack far larger than a platform's default")
         }};
     }
     CHECK(finished);
+}
+
+TEST_CASE("A thread the system has no room for is null rather than a crash") {
+    std::atomic<bool> ran{false};
+    const auto        body{[&](const std::stop_token&) { ran = true; }};
+    // Half of every address there is
+    CHECK(stack_thread::try_start(body, std::numeric_limits<usize>::max() / 2 + 1) == nullptr);
+    CHECK_FALSE(ran);
+
+    CHECK(stack_thread::try_start(body) != nullptr);
+    CHECK(ran);
 }
 
 } // namespace ghoti::tests

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <stdx/assert.hh>
+#include <stdx/memory.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -29,13 +30,13 @@ namespace {
 
 #if GHOTI_WINDOWS
 // NOLINTNEXTLINE(google-runtime-int): the return type Windows gives a thread's entry point
-auto __stdcall start(void* self) -> unsigned long {
+auto __stdcall enter(void* self) -> unsigned long {
     auto& thread{*static_cast<stack_thread*>(self)};
     thread.run();
     return 0;
 }
 #else
-auto start(void* self) -> void* {
+auto enter(void* self) -> void* {
     auto& thread{*static_cast<stack_thread*>(self)};
     thread.run();
     return nullptr;
@@ -45,24 +46,38 @@ auto start(void* self) -> void* {
 } // namespace
 
 stack_thread::stack_thread(std::function<void(const std::stop_token&)> body, usize stack_size)
-    : body_{std::move(body)} {
+    : stack_thread{unstarted{}, std::move(body)} {
+    const auto started{start(stack_size)};
+    ASSERT(started, "a thread starts");
+}
+
+stack_thread::stack_thread(unstarted, std::function<void(const std::stop_token&)> body)
+    : body_{std::move(body)} {}
+
+auto stack_thread::try_start(std::function<void(const std::stop_token&)> body, usize stack_size)
+    -> stdx::nullable_box<stack_thread> {
+    stdx::nullable_box<stack_thread> thread{new stack_thread{unstarted{}, std::move(body)}};
+    if (!thread->start(stack_size)) { thread.reset(); }
+    return thread;
+}
+
+auto stack_thread::start(usize stack_size) -> bool {
 #if GHOTI_WINDOWS
     handle_ =
-        CreateThread(nullptr, stack_size, start, this, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    ASSERT(handle_ != nullptr, "a thread starts");
+        CreateThread(nullptr, stack_size, enter, this, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
 #else
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, stack_size);
-    auto*      thread{new pthread_t{}};
-    const auto made{pthread_create(thread, &attr, start, this)};
+    auto thread{stdx::make_box<pthread_t>()};
+    if (pthread_create(thread.get(), &attr, enter, this) == 0) { handle_ = thread.release(); }
     pthread_attr_destroy(&attr);
-    ASSERT(made == 0, "a thread starts");
-    handle_ = static_cast<void*>(thread);
 #endif
+    return handle_ != nullptr;
 }
 
 stack_thread::~stack_thread() {
+    if (handle_ == nullptr) { return; }
     stop_.request_stop();
 #if GHOTI_WINDOWS
     WaitForSingleObject(handle_, INFINITE);

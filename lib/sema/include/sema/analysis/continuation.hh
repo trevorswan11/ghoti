@@ -57,9 +57,9 @@ struct continuation {
     // The `@setEval*Limit`s its body has set, kept while it's suspended
     eval_limits limits{};
 
-    std::binary_semaphore   to_frame{0};
-    std::binary_semaphore   to_resumer{0};
-    stdx::box<stack_thread> thread{};
+    std::binary_semaphore            to_frame{0};
+    std::binary_semaphore            to_resumer{0};
+    stdx::nullable_box<stack_thread> thread{};
 };
 
 } // namespace ghoti::sema::analysis
