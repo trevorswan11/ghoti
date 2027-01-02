@@ -200,8 +200,9 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
         TRY(infer_return(fn, u, src));
         const auto params{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { params[i] = fn.params[i]; }
-        const auto conv{signature.get_data().as<types::function>().conv};
-        auto&      inferred{ctx_.get_function(params, *fn.return_type, false, conv, false)};
+        const auto& sig{signature.get_data().as<types::function>()};
+        auto&       inferred{
+            ctx_.get_function(params, *fn.return_type, sig.is_variadic, sig.conv, false)};
         env_type.resolve<types::closure_t>(captures, inferred, *fn.type);
     }
     return declared;
@@ -256,7 +257,7 @@ auto compilation::with_environment(types::type& signature, types::type& env_type
     const auto  params{ctx_.pool.get_many_unsafe(sig.params.size() + 1)};
     params[0] = &ctx_.get_reference(types::mut::MUTABLE, env_type);
     for (usize i{0}; i < sig.params.size(); ++i) { params[i + 1] = sig.params[i]; }
-    return ctx_.get_function(params, sig.return_type, false, sig.conv, false);
+    return ctx_.get_function(params, sig.return_type, sig.is_variadic, sig.conv, false);
 }
 
 auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<types::type*>> {
@@ -1215,18 +1216,22 @@ auto callables::require_runtime_body(const instance& body, const source& src) ->
 auto callables::call_thunk(instance& body, gsl::span<const ref> args, const source& src)
     -> result<operand> {
     TRY(a_.require_runtime(src));
-    const auto& impl{body.type->get_data().as<types::function>()};
-    if (args.size() != impl.params.size()) {
+    const auto&          impl{body.type->get_data().as<types::function>()};
+    const argument_count takes{
+        .least = impl.params.size(), .most = impl.params.size(), .open = impl.is_variadic};
+    if (!takes.takes(args.size())) {
         return a_.comp_.report(
-            a_.u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", impl.params.size(), args.size()));
+            a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(takes, args.size()));
     }
 
     TRY(require_runtime_body(body, src));
     std::vector<gir::value> values;
     for (usize i{0}; i < args.size(); ++i) {
+        if (i >= impl.params.size()) {
+            const auto extra{TRY(a_.resolve_value(args[i], src))};
+            values.emplace_back(TRY(calls{a_}.variadic_argument(extra, src)));
+            continue;
+        }
         const use_site site{.what      = use_site::kind::ARGUMENT,
                             .arg_index = i + 1,
                             .callee    = a_.comp_.callee_name(body)};
@@ -1256,6 +1261,7 @@ auto callables::call_closure(const operand&       callee,
                              gsl::span<const ref> args,
                              const source&        src) -> result<operand> {
     return call_environment(callee, body, args.size(), src, [&](usize i, const auto& site) {
+        if (i >= body.params.size()) { return a_.resolve_value(args[i], src); }
         return calls{a_}.argument_for(*body.params[i], args[i], site, src);
     });
 }
@@ -1265,6 +1271,7 @@ auto callables::call_closure(const operand&            callee,
                              gsl::span<const call_arg> args,
                              const source&             src) -> result<operand> {
     return call_environment(callee, body, args.size(), src, [&](usize i, const auto& site) {
+        if (i >= body.params.size()) { return result<operand>{args[i].value}; }
         return calls{a_}.argument_beside(*body.params[i], args[i], site, src);
     });
 }
@@ -1281,7 +1288,8 @@ auto callables::call_environment(
             return call_environment(callee, *helper, count, src, give);
         }
     }
-    if (count != body.params.size()) {
+    const auto& impl{body.type->get_data().as<types::function>()};
+    if (count != body.params.size() && (!impl.is_variadic || count < body.params.size())) {
         auto takes{counted_arguments(body)};
         if (hidden) { takes.least = takes.most; }
         return a_.comp_.report(a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(takes, count));
@@ -1290,8 +1298,7 @@ auto callables::call_environment(
     if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &body); }
     a_.runs_.emplace_back<body_reach::call>({.to = &body, .at = src});
     TRY(require_runtime_body(body, src));
-    const auto& impl{body.type->get_data().as<types::function>()};
-    auto        env{TRY(closure_address(callee, src))};
+    auto env{TRY(closure_address(callee, src))};
     env.type.emplace(*impl.params[0]);
     std::vector<gir::value> values{env};
     for (usize i{0}; i < count; ++i) {
@@ -1299,7 +1306,11 @@ auto callables::call_environment(
                             .arg_index = i + 1,
                             .callee    = a_.comp_.callee_name(body)};
         const auto     given{TRY(give(i, site))};
-        const auto     coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
+        if (i >= body.params.size()) {
+            values.emplace_back(TRY(calls{a_}.variadic_argument(given, src)));
+            continue;
+        }
+        const auto coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     if (comp::entry{a_.comp_}.tracks_caller(body)) {

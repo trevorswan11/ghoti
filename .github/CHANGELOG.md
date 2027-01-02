@@ -2932,3 +2932,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `pub import` inside a function or a test is an error, as `pub const` is (breaking)
 - Fixed: an `undefined` constant as a `match` pattern crashed the compiler where the value is a `bool` or the pattern a range, and was compared at runtime elsewhere. It is an error
 - Fixed: `ghoti fmt` refused an interface with a member whose type or return type ends in an `if`, as in `const a = fn(): if (c) u8 else i8;`, and wrote `;;` after such an `extern const`
+- Fixed: a C-variadic method, a closure that captures, or a function that infers its result, as in `fn(n: i32, ...): auto`, was refused when given extra arguments, and the last crashed the compiler where it gave a global its value
+- Fixed: a compile-time `for` over a slice read every element before its first turn, so it missed what its body wrote, and took minutes over a very long array instead of stopping at its limit

@@ -1070,7 +1070,8 @@ auto dyn_objects::call_dyn(inst_id              call,
 
     const auto given{args.size() + 1};
     const bool fills{given < params.size() && fills_defaults(m, slot->func, given)};
-    if (params.size() != given && !fills) {
+    const bool variadic{is_variadic(m, slot->func)};
+    if (params.size() != given && !fills && (!variadic || given < params.size())) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::ARITY_MISMATCH,
@@ -1095,6 +1096,11 @@ auto dyn_objects::call_dyn(inst_id              call,
     // A later type may ask a parameter's type but never its value, `self`'s included
     sig.bind(params[0], operand{gir::value{gir::local_id{}, *param_types.front()}});
     for (usize i{0}; i < args.size(); ++i) {
+        if (i + 1 >= params.size()) {
+            const auto extra{TRY(a_.resolve_value(args[i], src))};
+            values.emplace_back(TRY(calls{a_}.variadic_argument(extra, src)));
+            continue;
+        }
         record_reader p{m, m.data_of(params[i + 1]).pl.extra};
         p.skip_str();
         auto& param_type{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
@@ -1142,7 +1148,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     auto&      ctx{a_.comp_.ctx()};
     const auto span{ctx.pool.get_many_unsafe(param_types.size())};
     std::ranges::copy(param_types, span.begin());
-    auto&      fn_type{ctx.get_function(span, ret_type, false, conv_of(m, slot->func), false)};
+    auto&      fn_type{ctx.get_function(span, ret_type, variadic, conv_of(m, slot->func), false)};
     const auto result{a_.builder_.emit_indirect_call(
         gir::value{loaded->entry.data, fn_type}, std::move(values), ret_type)};
     if (!result) { return stdx::option<operand>{a_.void_value()}; }

@@ -1,4 +1,8 @@
+#include <string_view>
+
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -121,6 +125,76 @@ TEST_CASE("C va builtins reject misuse instead of miscompiling") {
         };
         pub const main = fn(): i32 { return f(1); };
     )");
+}
+
+TEST_CASE("a C-variadic function can infer its result, be a method and capture") {
+    CHECK(helpers::compile_and_run(R"(
+        const sum = fn(n: i32, ...): auto {
+            let mut list: builtin.VaList = undefined;
+            let ap = ^mut list;
+            @cVaStart(ap);
+            let mut total: i32 = 0;
+            for (0..n) |_| { total += @cVaArg(ap, i32); }
+            @cVaEnd(ap);
+            return total;
+        };
+        const Counter = struct {
+            base: i32,
+            pub const plus = fn(self, n: i32, ...): auto { return self.base + n; };
+        };
+        pub const main = fn(): i32 {
+            let k: i32 = 4;
+            let inferred = fn(n: i32, ...): auto |k| {
+                let mut list: builtin.VaList = undefined;
+                let ap = ^mut list;
+                @cVaStart(ap);
+                let first = @cVaArg(ap, i32);
+                @cVaEnd(ap);
+                return n + k + first;
+            };
+            let written = fn(n: i32, ...): i32 |k| { return n + k; };
+            let counter = Counter{ .base = 1 };
+            return sum(3, 1, 2, 3) + inferred(1, 2, 3) + written(1, 9) + counter.plus(2, 9, 9);
+        };
+    )") == 21);
+}
+
+TEST_CASE("an interface's C-variadic method takes extra arguments, through `dyn` too") {
+    CHECK(helpers::compile_and_run(R"(
+        const Adds = interface { const add = fn(&self, n: i32, ...): i32; };
+        const Base = struct { at: i32 };
+        impl Adds for Base {
+            const add = fn(&self, n: i32, ...): i32 {
+                let mut list: builtin.VaList = undefined;
+                let ap = ^mut list;
+                @cVaStart(ap);
+                let first = @cVaArg(ap, i32);
+                let second = @cVaArg(ap, f64);
+                @cVaEnd(ap);
+                return self.at + n + first + @intFromFloat(i32, second);
+            };
+        }
+        const through = fn(x: &dyn Adds): i32 { return x.add(1, 5, 2.0); };
+        pub const main = fn(): i32 {
+            let base = Base{ .at = 2 };
+            return base.add(1, 3, 4.0) * 10 + Adds.add(base, 1, 0, 0.0) + through(&base);
+        };
+    )") == 113);
+    CHECK(helpers::raised(R"(
+        const Adds = interface { const add = fn(&self, n: i32, ...): i32; };
+        pub const f = fn(x: &dyn Adds): i32 { return x.add(); };
+    )",
+                          sema::error::ARITY_MISMATCH));
+}
+
+TEST_CASE("a C-variadic function that infers its result can't give a global its value") {
+    for (const std::string_view parameters : {"...", "n: i32, ..."}) {
+        CAPTURE(parameters);
+        CHECK(helpers::raised(
+            fmt::format("const f = fn({}): auto {{ return 1; }};\npub const x = f(0, 1);",
+                        parameters),
+            sema::error::COMPTIME_EVALUATION_FAILED));
+    }
 }
 
 } // namespace ghoti::tests

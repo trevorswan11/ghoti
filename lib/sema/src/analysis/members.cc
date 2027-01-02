@@ -914,16 +914,20 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
 
     const auto fn{member.as_opt<function_ref>()};
     if (!fn) { return not_a_method(*owner, g.dispatch_name, src); }
-    auto& method{*fn->fn};
-    if (args.size() != method.params.size()) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            wrong_count(counted_arguments(*method.owner->uir, method.func), args.size() - 1));
+    auto&      method{*fn->fn};
+    const bool variadic{method.type->get_data().as<types::function>().is_variadic};
+    if (args.size() != method.params.size() && (!variadic || args.size() < method.params.size())) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            wrong_count(counted_arguments(method), args.size() - 1));
     }
     std::vector<operand> values;
     for (usize i{0}; i < args.size(); ++i) {
+        if (i >= method.params.size()) {
+            values.emplace_back(args[i].value);
+            continue;
+        }
         const use_site site{
             .what = use_site::kind::ARGUMENT, .arg_index = i, .callee = comp_.callee_name(method)};
         values.emplace_back(TRY(coerce_to(args[i].value, *method.params[i], src, site)));
@@ -1037,12 +1041,12 @@ auto analyzer::call_found_method(types::type&               owner,
         }
     }
 
-    auto& method{*chosen};
-    if (count + 1 + defaults.size() != method.params.size()) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ARITY_MISMATCH,
-                            wrong_count(counted_arguments(*method.owner->uir, method.func), count));
+    auto&      method{*chosen};
+    const auto listed{count + 1 + defaults.size()};
+    const bool variadic{method.type->get_data().as<types::function>().is_variadic};
+    if (listed != method.params.size() && (!variadic || listed < method.params.size())) {
+        return comp_.report(
+            u_, src, sema::error::ARITY_MISMATCH, wrong_count(counted_arguments(method), count));
     }
 
     const auto self{TRY(receiver(*method.self_modifier, *method.params.front(), object_ref, src))};
@@ -1054,6 +1058,10 @@ auto analyzer::call_found_method(types::type&               owner,
         for (auto& arg : *given) { values.emplace_back(std::move(arg.value)); }
     } else {
         for (usize i{0}; i < args.size(); ++i) {
+            if (i + 1 >= method.params.size()) {
+                values.emplace_back(TRY(resolve_value(args[i], src)));
+                continue;
+            }
             const use_site site{.what      = use_site::kind::ARGUMENT,
                                 .arg_index = i + 1,
                                 .callee    = comp_.callee_name(method)};

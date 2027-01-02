@@ -16,7 +16,7 @@ namespace ghoti::sema::analysis {
 struct argument_count {
     usize least{0};
     usize most{0};
-    // Ends in a pack, which takes any number of them
+    // Ends in a pack or a C-variadic `...`, which takes any number of them
     bool open{false};
 
     [[nodiscard]] auto takes(usize given) const noexcept -> bool {

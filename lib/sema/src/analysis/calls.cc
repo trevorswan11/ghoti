@@ -1002,6 +1002,15 @@ auto calls::literal_defaults(instance& target, usize given) -> result<std::vecto
     return values;
 }
 
+auto calls::variadic_argument(const operand& given, const source& src) -> result<gir::value> {
+    // An untyped number goes as itself, which codegen promotes like C
+    const auto known{a_.comptime_value(given)};
+    if (known && types::is_comptime_numeric(a_.type_of(given).get_kind())) {
+        return a_.constant(*known, a_.type_of(given));
+    }
+    return a_.as_runtime(TRY(a_.concrete(given, src)), src);
+}
+
 auto calls::call_with(instance&            target,
                       std::vector<operand> args,
                       const source&        src,
@@ -1144,17 +1153,8 @@ auto calls::call_with(instance&            target,
     std::vector<gir::value> values;
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
-        // A variadic argument is passed in its own type
         if (i >= target.params.size()) {
-            // An untyped number goes as itself, which codegen promotes like C
-            const auto known{a_.comptime_value(args[i])};
-            if (known && types::is_comptime_numeric(a_.type_of(args[i]).get_kind())) {
-                values.emplace_back(a_.constant(*known, a_.type_of(args[i])));
-                continue;
-            }
-
-            const auto extra{TRY(a_.concrete(args[i], src))};
-            values.emplace_back(TRY(a_.as_runtime(extra, src)));
+            values.emplace_back(TRY(variadic_argument(args[i], src)));
             continue;
         }
 
