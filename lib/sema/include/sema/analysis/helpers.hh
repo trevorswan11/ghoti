@@ -103,6 +103,9 @@ struct range_bounds {
 // Whether `func` is an `async fn` (true) or a `gen fn` (false), none when it's neither
 [[nodiscard]] auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<frame_kind>;
 
+// Whether a function ends in a C-variadic `...`
+[[nodiscard]] auto is_variadic(const module_t& m, inst_id func) -> bool;
+
 // Whether a type body spells `auto` behind pointers, references, slices or an array
 [[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool;
 

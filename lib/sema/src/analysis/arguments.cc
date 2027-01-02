@@ -55,6 +55,7 @@ auto counted_arguments(const module_t& m, inst_id func) -> argument_count {
     const auto leading{leading_of(m, func)};
     auto       count{leading.rest};
     count.most += leading.params.size();
+    count.open = count.open || is_variadic(m, func);
     // Writing one takes writing all before it
     usize needed{0};
     for (usize i{0}; i < leading.params.size(); ++i) {
@@ -65,7 +66,12 @@ auto counted_arguments(const module_t& m, inst_id func) -> argument_count {
 }
 
 auto counted_arguments(const instance& fn) -> argument_count {
-    if (fn.is_extern()) { return {.least = fn.params.size(), .most = fn.params.size()}; }
+    if (fn.is_extern()) {
+        const auto signature{fn.type->get_data().as_opt<types::function>()};
+        return {.least = fn.params.size(),
+                .most  = fn.params.size(),
+                .open  = signature && signature->is_variadic};
+    }
     return counted_arguments(*fn.owner->uir, fn.func);
 }
 

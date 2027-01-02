@@ -66,6 +66,12 @@ class calls {
                                        const call_arg&    arg,
                                        const use_site&    site,
                                        const source&      src) -> result<operand>;
+    // An argument a C-variadic function takes after its parameters, passed in its own type
+    [[nodiscard]] auto variadic_argument(const operand& given, const source& src)
+        -> result<gir::value>;
+    // Gives a tracked callee its caller's place, between its `fixed` parameters and any extras
+    auto pass_location(std::vector<gir::value>& values, usize fixed, const source& src)
+        -> result<void>;
     // The argument `arg`, borrowed when `param` is a `&T` that `borrow_argument` takes it for
     [[nodiscard]] auto
     argument_for(const types::type& param, ref arg, const use_site& site, const source& src)
@@ -124,12 +130,22 @@ class calls {
                                   const types::function&    fn,
                                   gsl::span<const call_arg> args,
                                   const source&             src) -> result<operand>;
+    // Calls one with `give(i, site)` as the value of each argument
+    template <typename Give>
+    [[nodiscard]] auto call_value_with(const gir::value&      callee,
+                                       const types::function& fn,
+                                       usize                  count,
+                                       const source&          src,
+                                       const Give&            give) -> result<operand>;
     [[nodiscard]] auto check_value_arity(const types::function& fn, usize given, const source& src)
         -> result<void>;
     // The call of a function value with its arguments converted
     [[nodiscard]] auto indirect_call(const gir::value&       callee,
                                      const types::function&  fn,
                                      std::vector<gir::value> values) -> operand;
+    // Reports a call of `target` given the wrong number of arguments
+    auto report_count(const instance& target, usize given, bool hidden, const source& src)
+        -> stdx::err<stop>;
     // A call of `target`. `through_member` calls a type's function by its name: `T.f(x)`
     [[nodiscard]] auto call_function(instance&            target,
                                      gsl::span<const ref> args,

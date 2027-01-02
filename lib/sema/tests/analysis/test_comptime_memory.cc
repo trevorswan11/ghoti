@@ -871,6 +871,12 @@ TEST_CASE("`@comptimeFree` checks what it frees, and freed memory isn't used aga
     CHECK(after.codes().front() == sema::error::COMPTIME_USE_AFTER_FREE);
     CHECK(has_freed_note(after));
 
+    const auto looped{
+        run("for (@sliceFromPtr(p, 2)) |x| { _ = x; release(@ptrCast(^mut u8, p)); }")};
+    REQUIRE(!looped.codes().empty());
+    CHECK(looped.codes().front() == sema::error::COMPTIME_USE_AFTER_FREE);
+    CHECK(has_freed_note(looped));
+
     const auto twice{run("release(@ptrCast(^mut u8, p)); release(@ptrCast(^mut u8, p));")};
     REQUIRE(!twice.codes().empty());
     CHECK(twice.codes().front() == sema::error::COMPTIME_DOUBLE_FREE);

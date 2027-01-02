@@ -299,6 +299,12 @@ auto frame_kind_of(const module_t& m, inst_id func) -> stdx::option<frame_kind> 
     return stdx::none;
 }
 
+auto is_variadic(const module_t& m, inst_id func) -> bool {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32();
+    return (rec.u32_field() & flags::VARIADIC) != 0;
+}
+
 auto impl_bounds_of(record_reader& rec) -> std::vector<impl_bound> {
     std::vector<impl_bound> bounds;
     const auto              count{rec.count()};

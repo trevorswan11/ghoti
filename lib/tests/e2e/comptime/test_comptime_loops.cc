@@ -1,6 +1,8 @@
 #include <string>
+#include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "helpers/codegen.hh"
@@ -570,6 +572,45 @@ TEST_CASE("A loop condition that returns leaves the loop, at compile time and at
         const v = t(5);
         pub const main = fn(): i32 { return v * 10 + t(2) + always(1) * 100; };
     )") == 191);
+}
+
+TEST_CASE("a compile-time loop over a slice sees what its body writes, as a runtime one does") {
+    const auto code{helpers::compile_and_run(R"(
+        const work = fn(): i32 {
+            let mut items: [3]i32 = .{ 1, 2, 3 };
+            let last = ^mut items[2];
+            let mut sum: i32 = 0;
+            for (items[..]) |x| {
+                sum += x;
+                *last = 10;
+            }
+            return sum;
+        };
+        const known = work();
+        pub const main = fn(): i32 {
+            return if (known == work()) known else 1;
+        };
+    )")};
+    CHECK(code == 13);
+}
+
+TEST_CASE("a compile-time loop over a very long array stops at its limit, or where it breaks") {
+    const auto loop{[](std::string_view body) {
+        return fmt::format(R"(
+            pub const found = blk: {{
+                let mut items: [1098609423]u32 = undefined;
+                let mut last: u32 = 0;
+                for (&mut items, 0..) |&mut item, i| {{ {} }}
+                break :blk last;
+            }};
+            pub const main = fn(): i32 {{ return @intCast(found); }};
+        )",
+                           body);
+    }};
+    CHECK(helpers::raised(loop("item = @intCast(i); last = item;"),
+                          sema::error::UNROLLED_LOOP_LIMIT));
+    CHECK(helpers::compile_and_run(
+              loop("item = @intCast(i); last = item; if (i == 7) { break; }")) == 7);
 }
 
 } // namespace ghoti::tests

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -64,6 +65,26 @@ constexpr usize MAX_RANGE_VALUES{usize{1} << 20};
     if (t.get_kind() != types::type_kind::REFERENCE) { return false; }
     const auto to{types::pointee_of(t)->get_kind()};
     return to == types::type_kind::ARRAY || to == types::type_kind::SLICE;
+}
+
+// How many elements a known array, slice or string lists, none for a value that lists nothing
+[[nodiscard]] auto listed_count(const ip::pool& pool, ip::index list) -> stdx::option<usize> {
+    const auto& data{pool.value_at(list).data};
+    if (const auto text{data.as_opt<std::string>()}) { return text->size(); }
+    return data.as_opt<ip::aggregate_value>().transform(
+        [](const ip::aggregate_value& held) { return held.elements.size(); });
+}
+
+// The element at `i` of a value `listed_count` counts
+[[nodiscard]] auto listed_element(ip::pool& pool, ip::index list, types::type& elem, usize i)
+    -> ip::index {
+    const auto& data{pool.value_at(list).data};
+    if (const auto text{data.as_opt<std::string>()}) {
+        const auto byte{static_cast<u8>((*text)[i])};
+        return intern_int(pool, big_int{static_cast<u128>(byte)}, elem);
+    }
+    const auto held{data.as<ip::aggregate_value>().elements[i]};
+    return held.value_or(pool.intern(ip::undefined_value{}, elem));
 }
 
 } // namespace
@@ -1031,7 +1052,8 @@ auto iteration::run_for(inst_id                  inst,
         stdx::option<big_int>       start;
         bool                        descending{false};
         gsl::not_null<types::type*> elem;
-        std::vector<operand>        elements;
+        // Gives the element at an index, read when its turn comes
+        std::function<result<operand>(usize)> read{};
         // Its values come one `next` at a time instead
         stdx::option<walked_iterator> walked{};
         // The values a closed range's counter takes
@@ -1106,8 +1128,7 @@ auto iteration::run_for(inst_id                  inst,
             }
 
             const auto    start{r.lo ? TRY(known_int(*r.lo)) : big_int{i128{0}}};
-            source_values values{
-                .start = start, .descending = false, .elem = &elem, .elements = {}};
+            source_values values{.start = start, .descending = false, .elem = &elem};
             if (r.hi) {
                 const auto end{TRY(known_int(*r.hi))};
                 values.descending = start > end;
@@ -1157,7 +1178,6 @@ auto iteration::run_for(inst_id                  inst,
                 sources.emplace_back<source_values>({.start      = stdx::none,
                                                      .descending = false,
                                                      .elem       = walked->type,
-                                                     .elements   = {},
                                                      .walked     = std::move(walked)});
                 continue;
             }
@@ -1203,36 +1223,31 @@ auto iteration::run_for(inst_id                  inst,
                 }
 
                 TRY(reject_type_iterable(*known, src));
-                const auto& data{pool.value_at(*known).data};
-                const auto  agg{data.as_opt<ip::aggregate_value>().transform(
-                    [](const ip::aggregate_value& a) { return a; })};
-                const auto  text{
-                    data.as_opt<std::string>().transform([](const std::string& t) { return t; })};
-                source_values values{
-                    .start = stdx::none, .descending = false, .elem = &alias, .elements = {}};
-                const auto count{agg ? agg->elements.size() : text ? text->size() : 0};
-                for (usize i{0}; i < count; ++i) {
-                    const auto element{
-                        agg ? agg->elements[i].value_or(pool.intern(ip::undefined_value{}, *elem))
-                            : pool.intern(u64{static_cast<u8>((*text)[i])}, *elem)};
-                    values.elements.emplace_back<operand>({pool.intern(
-                        ip::address_value{.symbol = {}, .pointee = {element}}, alias)});
-                }
-
-                TRY(bound_by(values.elements.size()));
-                sources.emplace_back(std::move(values));
+                const auto count{listed_count(pool, *known).value_or(0)};
+                TRY(bound_by(count));
+                sources.emplace_back<source_values>({
+                    .start      = stdx::none,
+                    .descending = false,
+                    .elem       = &alias,
+                    .read =
+                        [&pool, &alias, &of = *elem, list = *known](usize i) -> result<operand> {
+                        const auto element{listed_element(pool, list, of, i)};
+                        return operand{pool.intern(
+                            ip::address_value{.symbol = {}, .pointee = {element}}, alias)};
+                    },
+                });
                 continue;
             }
 
-            source_values values{
-                .start = stdx::none, .descending = false, .elem = &alias, .elements = {}};
-            for (u64 i{0}; i < view->len; ++i) {
-                values.elements.emplace_back<operand>(
-                    {a_.memory_address(heap_bytes{a_}.view_element(*view, i), alias)});
-            }
-
-            TRY(bound_by(values.elements.size()));
-            sources.emplace_back(std::move(values));
+            TRY(bound_by(static_cast<usize>(view->len)));
+            sources.emplace_back<source_values>({
+                .start      = stdx::none,
+                .descending = false,
+                .elem       = &alias,
+                .read       = [this, &alias, run = *view](usize i) -> result<operand> {
+                    return operand{a_.memory_address(heap_bytes{a_}.view_element(run, i), alias)};
+                },
+            });
             continue;
         }
 
@@ -1241,12 +1256,14 @@ auto iteration::run_for(inst_id                  inst,
 
         // A pack lists the values it was bound to, which may be runtime ones
         if (const auto pack{given.as_opt<pack_ref>()}) {
-            source_values values{.start      = stdx::none,
-                                 .descending = false,
-                                 .elem       = &a_.builtin(types::type_kind::VOID_),
-                                 .elements   = a_.packs_[pack->index]};
-            TRY(bound_by(values.elements.size()));
-            sources.emplace_back(std::move(values));
+            const auto& values{a_.packs_[pack->index]};
+            TRY(bound_by(values.size()));
+            sources.emplace_back<source_values>({
+                .start      = stdx::none,
+                .descending = false,
+                .elem       = &a_.builtin(types::type_kind::VOID_),
+                .read       = [values](usize i) -> result<operand> { return values[i]; },
+            });
             continue;
         }
 
@@ -1270,53 +1287,41 @@ auto iteration::run_for(inst_id                  inst,
 
         // A view of compile-time memory iterates the elements it reaches
         if (const auto view{TRY(a_.view_of(given, src))}) {
-            source_values values{
-                .start = stdx::none, .descending = false, .elem = view->elem.get(), .elements = {}};
-            for (u64 i{0}; i < view->len; ++i) {
-                values.elements.emplace_back(
-                    a_.load_comptime(heap_bytes{a_}.view_element(*view, i)));
-            }
-
-            TRY(bound_by(values.elements.size()));
-            sources.emplace_back(std::move(values));
+            TRY(bound_by(static_cast<usize>(view->len)));
+            sources.emplace_back<source_values>({
+                .start      = stdx::none,
+                .descending = false,
+                .elem       = view->elem,
+                .read       = [this, &src, run = *view](usize i) -> result<operand> {
+                    TRY(a_.check_heap_use(a_.comp_.alloc_at(run.array), src));
+                    return a_.load_comptime(heap_bytes{a_}.view_element(run, i));
+                },
+            });
             continue;
         }
 
         const auto container{known ? *known : TRY(a_.require_comptime(given, src))};
         TRY(reject_type_iterable(container, src));
-        // Copied out, since interning the elements below may move the pool's entries
-        const auto& value{pool.value_at(container)};
-        const auto  agg{value.data.as_opt<ip::aggregate_value>().transform(
-            [](const ip::aggregate_value& a) { return a; })};
-        const auto  text{
-            value.data.as_opt<std::string>().transform([](const std::string& t) { return t; })};
-        const auto elem{value.type ? element_type_of(*value.type) : stdx::none};
-        if (!unrolled && value.type && !elem) {
-            return stdx::err{not_iterable(*value.type, at, src)};
-        }
+        const auto count{listed_count(pool, container)};
+        const auto type{pool.value_at(container).type};
+        const auto elem{type ? element_type_of(*type) : stdx::none};
+        if (!unrolled && type && !elem) { return stdx::err{not_iterable(*type, at, src)}; }
         // Nothing was ever written to an array of no items
-        const auto array{value.type ? value.type->get_data().as_opt<types::array>() : stdx::none};
-        const bool none{!agg && !text && array && array->len == 0};
-        if ((!agg && !text && !none) || !elem) {
+        const auto array{type ? type->get_data().as_opt<types::array>() : stdx::none};
+        const bool none{!count && array && array->len == 0};
+        if ((!count && !none) || !elem) {
             return not_static("iterable must be a compile-time-known array/slice value");
         }
 
-        source_values values{
-            .start = stdx::none, .descending = false, .elem = elem.get(), .elements = {}};
-        if (text) {
-            for (const auto byte : *text) {
-                values.elements.emplace_back(operand{
-                    intern_int(pool, big_int{static_cast<u128>(static_cast<u8>(byte))}, *elem)});
-            }
-        } else if (agg) {
-            for (const auto element : agg->elements) {
-                values.elements.emplace_back(
-                    operand{element.value_or(pool.intern(ip::undefined_value{}, *elem))});
-            }
-        }
-
-        TRY(bound_by(values.elements.size()));
-        sources.emplace_back(std::move(values));
+        TRY(bound_by(count.value_or(0)));
+        sources.emplace_back<source_values>({
+            .start      = stdx::none,
+            .descending = false,
+            .elem       = elem.get(),
+            .read       = [&pool, &of = *elem, container](usize i) -> result<operand> {
+                return operand{listed_element(pool, container, of, i)};
+            },
+        });
     }
 
     if (!length && !walks) {
@@ -1392,7 +1397,7 @@ auto iteration::run_for(inst_id                  inst,
                 const auto current{source.descending ? *source.start - step : *source.start + step};
                 a_.values_.insert_or_assign(*binds[s], intern_int(pool, current, *source.elem));
             } else {
-                a_.values_.insert_or_assign(*binds[s], source.elements[i]);
+                a_.values_.insert_or_assign(*binds[s], TRY(source.read(i)));
                 if (keeps(*binds[s])) {
                     TRY(drops{a_}.give_known_item(iterables[s], *source.elem, i));
                 }
