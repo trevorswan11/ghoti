@@ -449,8 +449,10 @@ auto match::pattern_node(inst_id pat, types::type& type, bool place_is_const, bo
         const auto  value{*known};
         const auto& data{pool.value_at(value).data};
         if (type.get_kind() == types::type_kind::BOOL) {
+            const auto boolean{data.as_opt<bool>()};
+            if (!boolean) { return opaque_pattern(pat, type, true); }
             auto out{make_node(pattern::node_kind::BOOL_VALUE, type)};
-            out->boolean = *data.as_opt<bool>();
+            out->boolean = *boolean;
             return out;
         }
 
@@ -528,13 +530,15 @@ auto match::pattern_node(inst_id pat, types::type& type, bool place_is_const, bo
             return opaque_pattern(pat, type, top_level);
         }
 
+        // A bounded body may not know what an end is
+        const auto first{lo ? int_of(pool, *lo) : stdx::option<big_int>{min}};
+        const auto last{hi ? int_of(pool, *hi) : stdx::option<big_int>{max}};
+        if (!first || !last) { return opaque_pattern(pat, type, true); }
+
         auto out{make_node(pattern::node_kind::INT_RANGE, type)};
-        out->lo = lo ? *int_of(pool, *lo) : min;
-        out->hi = max;
-        if (hi) {
-            const auto last{*int_of(pool, *hi)};
-            out->hi = inclusive ? last : last - big_int{i128{1}};
-        }
+        out->lo = *first;
+        out->hi = *last;
+        if (hi) { out->hi = inclusive ? *last : *last - big_int{i128{1}}; }
 
         if (out->hi < out->lo) {
             return a_.comp_.report(
@@ -642,7 +646,16 @@ auto match::known_pattern(gsl::span<const inst_id> body, types::type& type, cons
     if (const auto literal{typed->as_opt<enum_literal>()}) {
         return stdx::option<ip::index>{a_.literal_value(*literal)};
     }
-    return stdx::option<ip::index>{TRY(a_.require_comptime(*typed, src))};
+    const auto value_known{TRY(a_.require_comptime(*typed, src))};
+    // A bounded body's unknowns are undefined too, and each instance has a value for them
+    if (!a_.comp_.checking_bounds() &&
+        known_is<ip::undefined_value>(a_.comp_.constants(), value_known)) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ILLEGAL_MATCH_PATTERN,
+                               "A match pattern can't be an undefined value");
+    }
+    return stdx::option<ip::index>{value_known};
 }
 
 auto match::opaque_pattern(inst_id pat, types::type& type, bool top_level)

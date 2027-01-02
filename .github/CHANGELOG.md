@@ -2930,3 +2930,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `test { ... }` runs the tests of a file it imports from an inner block or function, which it skipped without a word
 - A module no longer passes for a `void`: comparing two, giving one to a `void` variable, returning one, choosing one with a runtime `if` or asking for its `@TypeOf` is an error (breaking)
 - `pub import` inside a function or a test is an error, as `pub const` is (breaking)
+- Fixed: an `undefined` constant as a `match` pattern crashed the compiler where the value is a `bool` or the pattern a range, and was compared at runtime elsewhere. It is an error
