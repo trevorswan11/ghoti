@@ -159,7 +159,7 @@ test FixedBufferAllocator "every alignment fits inside the buffer" {
     }
 
     // An alignment the buffer can never satisfy fails instead of overrunning.
-    let huge = Alignment.from_byte_units(1uz << (@bitSizeOf(usize) - 2));
+    let huge = Alignment.from_byte_units(1uz << (@bitSizeOf(usize) - 1));
     testing.expect_equal(fba.allocator().raw_alloc(1uz, huge, 0uz), .none)?;
 }
 
