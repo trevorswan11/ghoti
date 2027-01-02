@@ -5,13 +5,16 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <stdx/types.hh>
 
+#include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
 #include "module/sema/error.hh"
 
 namespace ghoti::tests {
@@ -464,6 +467,62 @@ TEST_CASE("Illegal range match arms") {
     helpers::expect_diagnostics(
         "let mut x: i32 = 0; _ = match (x) { 0..5 => 1, 3 => 2, _ => 0 };",
         sema::diagnostic{sema::error::ILLEGAL_MATCH_PATTERN, std::pair{0UZ, 47UZ}});
+}
+
+TEST_CASE("A match pattern can't be an undefined value") {
+    const auto [type, pattern]{GENERATE(table<std::string_view, std::string_view>({
+        {"bool", "b"},
+        {"u8", "b"},
+        {"u8", "b..=5"},
+        {"u8", "0..b"},
+        {"f32", "b"},
+        {"enum { a, c }", "b"},
+        {"struct { u8, bool }", ".{ 0, undefined }"},
+        {"struct { u8, bool }", ".{ 0, comptime _ }"},
+        {"struct { u8, bool }", ".{ _..5, true }"},
+    }))};
+    const auto held{type.starts_with("struct") ? "u8" : "T"};
+    const auto source{fmt::format("const T = {}; const b: {} = undefined; "
+                                  "pub const f = fn(t: T): i32 {{ return match (t) {{ {} => 1, "
+                                  "_ => 0 }}; }};",
+                                  type,
+                                  held,
+                                  pattern)};
+    CAPTURE(source);
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, source);
+    const auto found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {})};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::ILLEGAL_MATCH_PATTERN);
+}
+
+TEST_CASE("A nested pattern AstGen rejected gives no second error from Sema") {
+    // Only a probe goes on to Sema after an error from AstGen
+    const auto* pattern{GENERATE("comptime _, true", "0, comptime _", "_..5, true")};
+    CAPTURE(pattern);
+    helpers::expect_accepted(fmt::format(R"(comptime {{
+    const found = @compileErrors({{
+        let t: struct {{ u8, bool }} = .{{ 1, true }};
+        _ = match (t) {{ .{{ {} }} => 1, _ => 0 }};
+    }});
+    @assert(found.len == 1 and found[0] == .illegal_match_pattern);
+}})",
+                                         pattern));
+}
+
+TEST_CASE("A bounded body may match against values only its instances know") {
+    helpers::expect_accepted(R"(
+        const Named = interface { pub const name = fn(&self): u8; };
+        impl Named for u8 { pub const name = fn(&self): u8 { return self; }; }
+        const pick = fn(comptime T: type, comptime Yes: bool, comptime Low: u8, v: T, b: bool): i32
+            where T: Named {
+            const first = match (b) { Yes => 1, _ => 0 };
+            const second = match (v.name()) { Low..=90 => 1, _ => 0 };
+            const third = match (.{ b, v.name() }) { .{ Yes, Low..100 } => 1, _ => 0 };
+            return first + second + third;
+        };
+        pub const main = fn(): i32 { return pick(u8, true, 3, 7, false); };
+    )");
 }
 
 TEST_CASE("Illegal resolved arbitrary matcher type") {

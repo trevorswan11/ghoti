@@ -1243,7 +1243,10 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
                    at.display_name());
             return add(tag::pat_wildcard, {}, at);
         }
-        return add_pl(tag::pat_value, writer().body_field(value_body(ast::expr_handle{at})), at);
+        const auto reported{diags_.size()};
+        const auto body{value_body(ast::expr_handle{at})};
+        if (diags_.size() != reported) { return add(tag::pat_wildcard, {}, at); }
+        return add_pl(tag::pat_value, writer().body_field(body), at);
     }};
     if (const auto capture{ast_.get_as_opt<ast::capture_pattern_expr>(id)}) {
         if (capture->is_bare_discard) { return add(tag::pat_wildcard, {}, id); }
@@ -1256,9 +1259,11 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
         return add_bin(tag::pat_bound, inner, cap, id);
     }
     if (const auto range{ast_.get_as_opt<ast::range_expr>(id)}) {
+        const auto reported{diags_.size()};
         const auto lo{range->lhs ? value_body(*range->lhs) : std::vector<inst_id>{}};
         const auto hi{range->rhs ? value_body(*range->rhs) : std::vector<inst_id>{}};
-        const u32  bits{id.get_token_type() == token_type_t::DOT_DOT_EQ ? flags::INCLUSIVE : 0U};
+        if (diags_.size() != reported) { return add(tag::pat_wildcard, {}, id); }
+        const u32 bits{id.get_token_type() == token_type_t::DOT_DOT_EQ ? flags::INCLUSIVE : 0U};
         return add_pl(tag::pat_range, writer().body_field(lo).body_field(hi).u32_field(bits), id);
     }
     if (const auto init{ast_.get_as_opt<ast::initializer_expr>(id)}) {
