@@ -836,6 +836,8 @@ class compilation {
                 .reports             = reports_,
                 .step_limit_reported = step_limit_reported_};
     }
+    // Whether an error reported since `from` stays one even in an arm that never runs
+    [[nodiscard]] auto keeps_error_since(const report_mark& from) const -> bool;
     // Drops the value errors reported since `from`, which an arm that never runs can't have
     auto drop_value_errors(const report_mark& from) -> bool;
     // Whether `code` is reported at `src` by a diagnostic with no note reading `unless_noted`

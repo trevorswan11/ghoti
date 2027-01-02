@@ -302,13 +302,28 @@ auto compilation::enter_return_type(const instance_key& key, const unit& u, cons
     return {};
 }
 
+namespace {
+
+// Whether `code` is about a value that only code that runs computes
+[[nodiscard]] auto is_value_error(sema::error code) -> bool {
+    return code == sema::error::COMPTIME_EVALUATION_FAILED ||
+           code == sema::error::LITERAL_OUT_OF_RANGE;
+}
+
+} // namespace
+
+auto compilation::keeps_error_since(const report_mark& from) const -> bool {
+    for (usize i{from.diagnostics}; i < diagnostics_.size(); ++i) {
+        if (!is_value_error(diagnostics_[i].get_error())) { return true; }
+    }
+    return false;
+}
+
 auto compilation::drop_value_errors(const report_mark& from) -> bool {
     const auto rest{diagnostics_.split_off(from.diagnostics)};
     bool       dropped{false};
     for (const auto& d : rest) {
-        const auto e{d.get_error()};
-        if (e != sema::error::COMPTIME_EVALUATION_FAILED &&
-            e != sema::error::LITERAL_OUT_OF_RANGE) {
+        if (!is_value_error(d.get_error())) {
             diagnostics_.push_back(d);
         } else {
             dropped = true;

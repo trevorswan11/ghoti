@@ -602,6 +602,7 @@ auto cfg_evaluator::classify_operand(ast::expr_handle h) -> operand {
         if (name == "safety") {
             return {.tag = operand::kind::BOOL, .boolean = cx_.runtime_safety};
         }
+        if (name == "testing") { return {.tag = operand::kind::BOOL, .boolean = cx_.testing}; }
         if (name == "link_libc") { return {.tag = operand::kind::BOOL, .boolean = cx_.link_libc}; }
         if (is_cfg_atom(name)) { return {.tag = operand::kind::ATOM, .text = name}; }
         if (const auto ref{cfg_value_decls_.find(name)}; ref != cfg_value_decls_.end()) {
@@ -674,7 +675,8 @@ auto cfg_evaluator::eval_comparison(ast::node_id     at,
     }
 
     if (lhs.tag == ok::ATOM) {
-        const auto info{*atom_enum(lhs.text)}; // atoms always have enum info
+        // One that isn't an enum was read as the integer or the bool it is
+        const auto info{*atom_enum(lhs.text)};
         if (!eq_op) {
             fail(at,
                  error::CFG_COMPARISON_TYPE_MISMATCH,

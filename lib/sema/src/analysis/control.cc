@@ -1208,6 +1208,8 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
                                             limit));
         }
 
+        // Another turn of a loop that is unrolled would only go wrong the same way
+        const auto reported{comp_.mark_reports()};
         for (const auto part : {body, cont_body}) {
             if (flow) {
                 unwrap{*this}.bind_unwrapped(part,
@@ -1231,6 +1233,7 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
                 return void_value();
             }
         }
+        if (!is_comptime() && comp_.keeps_error_since(reported)) { return stdx::err{stop::POISON}; }
     }
 
     if (left) {

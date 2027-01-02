@@ -3104,8 +3104,11 @@ auto match::emit_match(inst_id                                inst,
                              ? arms_ruled_out(arms.size(), rows, subjects.front().scrutinee)
                              : std::vector<bool>(arms.size(), false)};
     std::vector<incoming> arrivals;
+    bool                  unroll_failed{false};
     for (usize a{0}; a < arms.size(); ++a) {
-        if (!reached[a]) { continue; }
+        // Another copy of an `unroll` arm would only go wrong the same way
+        if (!reached[a] || (unroll_failed && arms[a].unrolled)) { continue; }
+        const auto reported{a_.comp_.mark_reports()};
         a_.switch_to(*m.bodies[a]);
         bind_slots(m, a);
         TRY(note_taken(inst, a, rows, tested));
@@ -3117,6 +3120,7 @@ auto match::emit_match(inst_id                                inst,
         a_.untaken_ -= ruled_out[a] ? 1 : 0;
         if (ruled_out[a] && a_.drop_skipped_errors(std::move(before))) { continue; }
         const auto out{TRY(std::move(analyzed))};
+        unroll_failed |= arms[a].unrolled && a_.comp_.keeps_error_since(reported);
         if (a_.terminated()) { continue; }
 
         // What a destructuring binds has no value once its `else` carries on
@@ -3138,6 +3142,7 @@ auto match::emit_match(inst_id                                inst,
         a_.emit_goto(merge);
     }
 
+    if (unroll_failed) { return stdx::err{stop::POISON}; }
     return a_.finish_merge(arrivals, merge, src);
 }
 

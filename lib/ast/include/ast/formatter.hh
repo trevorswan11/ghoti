@@ -307,6 +307,8 @@ class formatter {
     auto consume_trailing_comment(usize line) -> syntax::doc_id;
     // The comment ending line `end`, unless what follows, on line `next`, starts there too
     auto consume_own_trailing(usize end, stdx::opt_size next) -> syntax::doc_id;
+    // What a construct's `(...)` holds, which keeps no comment written after it
+    auto format_head(node_id id) -> syntax::doc_id;
     // Comments before the closing brace at (`brace_line`, `brace_col`); one after it is trailing
     auto consume_dangling_comments(usize brace_line, stdx::opt_size brace_col = stdx::none)
         -> syntax::doc_id;
@@ -390,7 +392,9 @@ class formatter {
     std::string_view          source_;
     std::vector<comment_item> comments_;
     usize                     comment_idx_{0};
-    std::vector<usize>        line_starts_;
+    // Where the `(...)` being laid out ends
+    stdx::option<source_location> head_end_;
+    std::vector<usize>            line_starts_;
     // An `impl` parameter's bound, rendered where its desugared `auto` sits (`[]impl I`)
     stdx::option<syntax::doc_id> auto_replacement_;
     // A labeled `comptime` block, whose `comptime` goes before its label (`comptime blk: {`)
