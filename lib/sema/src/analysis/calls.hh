@@ -69,6 +69,9 @@ class calls {
     // An argument a C-variadic function takes after its parameters, passed in its own type
     [[nodiscard]] auto variadic_argument(const operand& given, const source& src)
         -> result<gir::value>;
+    // Gives a tracked callee its caller's place, between its `fixed` parameters and any extras
+    auto pass_location(std::vector<gir::value>& values, usize fixed, const source& src)
+        -> result<void>;
     // The argument `arg`, borrowed when `param` is a `&T` that `borrow_argument` takes it for
     [[nodiscard]] auto
     argument_for(const types::type& param, ref arg, const use_site& site, const source& src)

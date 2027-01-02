@@ -2934,3 +2934,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` refused an interface with a member whose type or return type ends in an `if`, as in `const a = fn(): if (c) u8 else i8;`, and wrote `;;` after such an `extern const`
 - Fixed: a C-variadic method, a closure that captures, or a function that infers its result, as in `fn(n: i32, ...): auto`, was refused when given extra arguments, and the last crashed the compiler where it gave a global its value
 - Fixed: a compile-time `for` over a slice read every element before its first turn, so it missed what its body wrote, and took minutes over a very long array instead of stopping at its limit
+- Fixed: a `@[track_caller]` function that is C-variadic crashed the compiler when given extra arguments
+- A `gen fn` or `async fn` can't be C-variadic, as its body never saw the extra arguments (breaking)

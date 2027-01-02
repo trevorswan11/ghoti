@@ -662,6 +662,16 @@ auto compilation::declare_function(const unit&           u,
 
     const bool generator{(fn_flags & flags::GENERATOR) != 0};
     const bool async_fn{(fn_flags & flags::ASYNC) != 0};
+    if (const auto kind{frame_kind_of(*u.uir, func)}; variadic && kind) {
+        return report(u,
+                      src,
+                      sema::error::MALFORMED_PACK_USE,
+                      fmt::format("{} `{} fn` can't be C-variadic, since its body runs after the "
+                                  "call returns; take a parameter pack instead",
+                                  *kind == frame_kind::GEN ? "A" : "An",
+                                  keywords_of(*kind)));
+    }
+
     if (bound_count != 0 || comp::generics{*this}.is_generic(u, func)) {
         return comp::generics{*this}.declare_generic(u, decl, func, member);
     }

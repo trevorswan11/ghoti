@@ -1011,6 +1011,13 @@ auto calls::variadic_argument(const operand& given, const source& src) -> result
     return a_.as_runtime(TRY(a_.concrete(given, src)), src);
 }
 
+auto calls::pass_location(std::vector<gir::value>& values, usize fixed, const source& src)
+    -> result<void> {
+    const auto at{TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src))};
+    values.insert(values.begin() + static_cast<isize>(fixed), at);
+    return {};
+}
+
 auto calls::call_with(instance&            target,
                       std::vector<operand> args,
                       const source&        src,
@@ -1190,9 +1197,8 @@ auto calls::call_with(instance&            target,
     // A generator's own body sees its output as the return type, but a call of it is a frame
     auto& ret{target.generator ? *target.generator->type : *target.return_type};
 
-    // A tracked callee takes where it was called last
     if (comp::entry{a_.comp_}.tracks_caller(target)) {
-        values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
+        TRY(pass_location(values, target.params.size(), src));
     }
 
     // A local generic's instance takes the environment first

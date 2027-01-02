@@ -1240,7 +1240,7 @@ auto callables::call_thunk(instance& body, gsl::span<const ref> args, const sour
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     if (comp::entry{a_.comp_}.tracks_caller(body)) {
-        values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
+        TRY(calls{a_}.pass_location(values, impl.params.size(), src));
     }
 
     a_.comp_.request_body(body);
@@ -1314,7 +1314,7 @@ auto callables::call_environment(
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     if (comp::entry{a_.comp_}.tracks_caller(body)) {
-        values.emplace_back(TRY(a_.as_runtime(TRY(entry{a_}.call_location(src)), src)));
+        TRY(calls{a_}.pass_location(values, impl.params.size(), src));
     }
 
     a_.comp_.request_body(body);
