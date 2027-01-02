@@ -2931,3 +2931,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A module no longer passes for a `void`: comparing two, giving one to a `void` variable, returning one, choosing one with a runtime `if` or asking for its `@TypeOf` is an error (breaking)
 - `pub import` inside a function or a test is an error, as `pub const` is (breaking)
 - Fixed: an `undefined` constant as a `match` pattern crashed the compiler where the value is a `bool` or the pattern a range, and was compared at runtime elsewhere. It is an error
+- Fixed: `ghoti fmt` refused an interface with a member whose type or return type ends in an `if`, as in `const a = fn(): if (c) u8 else i8;`, and wrote `;;` after such an `extern const`

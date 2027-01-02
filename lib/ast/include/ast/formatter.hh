@@ -211,10 +211,14 @@ class formatter {
     [[nodiscard]] auto is_assignment(node_id stmt) const -> bool;
     // Statement bodies ending `owner` or match arms defer `;` to any enclosing statement
     [[nodiscard]] auto tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id;
-    // `doc()` formatted for `expr`, which a `;` follows, so a body ending it leaves that `;` out
+    // `doc()` formatted for what ends at `end`, right before a `;` that a body there leaves out
+    [[nodiscard]] auto format_before_semicolon(source_location                        end,
+                                               const std::function<syntax::doc_id()>& doc)
+        -> syntax::doc_id;
     [[nodiscard]] auto format_before_semicolon(node_id                                expr,
                                                const std::function<syntax::doc_id()>& doc)
         -> syntax::doc_id;
+    [[nodiscard]] auto format_type_before_semicolon(explicit_type_id type) -> syntax::doc_id;
     // ` = value` with `=` on `operator_line`, breaking multiline strings so lines align
     [[nodiscard]] auto assigned_value(usize operator_line, node_id value) -> syntax::doc_id;
     // First line of a parenthesized operator chain (`(` + first operand), staying inline if able
