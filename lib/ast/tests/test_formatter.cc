@@ -2888,6 +2888,19 @@ TEST_CASE("`pub(mod)` and `pub(package)` go wherever `pub` does") {
           "const I = interface { pub(mod) const f = fn(&self): void; };\n");
 }
 
+TEST_CASE("formatter writes one `;` after a type that ends in an arm") {
+    const auto* type{GENERATE("if (c) u8 else i8",
+                              "if (c) u8",
+                              "fn(a: i32): if (c) u8 else i8",
+                              "if (c) fn(): if (d) u8 else i8 else i8")};
+    const auto  source{fmt::format("extern const a: {0};\n\nconst I = interface {{\n"
+                                   "    A: {0};\n    B: X = {0};\n\n    const c: {0};\n\n"
+                                   "    const d = fn(): {0};\n    pub const e = fn(): void;\n}};\n",
+                                   type)};
+    CAPTURE(source);
+    CHECK(format_source(source) == source);
+}
+
 TEST_CASE("formatter keeps the names an import takes") {
     CHECK(format_source("import std   as .{.|Option|,.mem=.{.|Allocator|}};") ==
           "import std as .{ .|Option|, .mem = .{ .|Allocator| } };\n");

@@ -1284,12 +1284,13 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
             .end   = ast_.end_location_of(at.default_type.value_or(at.annotation)).line,
             .make =
                 [this, &at] {
-                    std::vector<syntax::doc_id> parts{
-                        format(at.name), doc_manager_.text(": "), format(at.annotation)};
+                    std::vector<syntax::doc_id> parts{format(at.name), doc_manager_.text(": ")};
                     if (at.default_type) {
+                        parts.emplace_back(format(at.annotation));
                         parts.emplace_back(doc_manager_.text(" = "));
-                        parts.emplace_back(format(*at.default_type));
                     }
+                    parts.emplace_back(
+                        format_type_before_semicolon(at.default_type.value_or(at.annotation)));
                     parts.emplace_back(doc_manager_.text(";"));
                     return with_attributes(at.attributes, doc_manager_.concat(std::move(parts)));
                 },
@@ -1306,11 +1307,12 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
                                       : ast_.end_location_of(ac.explicit_type).line,
             .make =
                 [this, &ac] {
-                    std::vector<syntax::doc_id> parts{doc_manager_.text("const "),
-                                                      format(ac.name),
-                                                      doc_manager_.text(": "),
-                                                      format(ac.explicit_type)};
-                    if (ac.default_value) {
+                    std::vector<syntax::doc_id> parts{
+                        doc_manager_.text("const "), format(ac.name), doc_manager_.text(": ")};
+                    if (!ac.default_value) {
+                        parts.emplace_back(format_type_before_semicolon(ac.explicit_type));
+                    } else {
+                        parts.emplace_back(format(ac.explicit_type));
                         parts.emplace_back(doc_manager_.text(" = "));
                         parts.emplace_back(format_before_semicolon(
                             *ac.default_value, [&] { return format(*ac.default_value); }));
@@ -1337,7 +1339,8 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
                                              doc_manager_.text("const "),
                                              format(m.name)})));
                     parts.emplace_back(doc_manager_.text(" = "));
-                    parts.emplace_back(format(*m.signature));
+                    parts.emplace_back(format_before_semicolon(
+                        *m.signature, [&] { return format(*m.signature); }));
                     parts.emplace_back(doc_manager_.text(";"));
                     return doc_manager_.concat(std::move(parts));
                 },
@@ -3016,7 +3019,9 @@ auto formatter::visit(node_id, const decl_stmt& node) -> syntax::doc_id {
         with_attributes(node.attributes,
                         doc_manager_.concat({decl_prefix(node), format(written_name)})),
         node.explicit_type
-            ? doc_manager_.concat({doc_manager_.text(": "), format(*node.explicit_type)})
+            ? doc_manager_.concat({doc_manager_.text(": "),
+                                   node.value ? format(*node.explicit_type)
+                                              : format_type_before_semicolon(*node.explicit_type)})
             : doc_manager_.nil(),
         // A `let ... else` writes no `;` after its value, so a body there keeps its own
         node.value && node.destructure && node.destructure->otherwise
@@ -3077,10 +3082,20 @@ auto formatter::visit(node_id, const expr_stmt& node) -> syntax::doc_id {
 
 auto formatter::format_before_semicolon(node_id expr, const std::function<syntax::doc_id()>& doc)
     -> syntax::doc_id {
-    const auto outer{std::exchange(semicolon_after_, ast_.end_location_of(expr))};
+    return format_before_semicolon(ast_.end_location_of(expr), doc);
+}
+
+auto formatter::format_before_semicolon(source_location                        end,
+                                        const std::function<syntax::doc_id()>& doc)
+    -> syntax::doc_id {
+    const auto outer{std::exchange(semicolon_after_, end)};
     const auto formatted{doc()};
     semicolon_after_ = outer;
     return formatted;
+}
+
+auto formatter::format_type_before_semicolon(explicit_type_id type) -> syntax::doc_id {
+    return format_before_semicolon(ast_.end_location_of(type), [&] { return format(type); });
 }
 
 auto formatter::visit(node_id id, const import_stmt& node) -> syntax::doc_id {
