@@ -2,6 +2,7 @@
 #include <fstream>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/ostream.h>
 
 #include "codegen/llvm_scope.hh"
@@ -265,6 +266,39 @@ TEST_CASE("test command execution") {
             .input_path = main_file,
         }};
         CHECK(!cmd.execute());
+    }
+
+    SECTION("An import inside a block or a function of a test is discovered") {
+        const codegen::llvm_scope scope;
+        const auto*    written{GENERATE("{{ import \"{}\"; }}",
+                                        "if (true) {{ import \"{}\"; }}",
+                                        "const f = fn(): void {{ import \"{}\" as _; }}; f();")};
+        const tempfile helper_file{"test_driver_helper_nested.gh"};
+        const tempfile main_file{"test_driver_main_nested.gh"};
+        const auto     name{helper_file.path.filename().string()};
+        std::ofstream{helper_file.path} << "test \"failing\" { @require(false); }";
+        std::ofstream{main_file.path} << "test { " << fmt::format(fmt::runtime(written), name)
+                                      << " }";
+
+        cmd::test_cmd cmd{{
+            .input_path = main_file,
+        }};
+        // What the runner exits with for a failing test, where not compiling has a code of its own
+        CHECK(UNWRAP_ERR(cmd.execute()) == static_cast<clap::error>(1));
+    }
+
+    SECTION("An import right after a test's `}` isn't one of the test's") {
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_adjacent.gh"};
+        const tempfile            main_file{"test_driver_main_adjacent.gh"};
+        std::ofstream{helper_file.path} << "test \"failing\" { @require(false); }";
+        std::ofstream{main_file.path}
+            << fmt::format("test {{}}import \"{}\" as _;", helper_file.path.filename().string());
+
+        cmd::test_cmd cmd{{
+            .input_path = main_file,
+        }};
+        CHECK(cmd.execute());
     }
 
     SECTION("A plain top-level import with a discardable (`as _`) alias is not discovered") {

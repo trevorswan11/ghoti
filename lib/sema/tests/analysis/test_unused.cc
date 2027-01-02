@@ -240,6 +240,42 @@ import extra as named;
     CHECK(replacements == std::vector<std::string>{"_", "lib as _"});
 }
 
+TEST_CASE("An import in a body or among a type's members warns when nothing names it") {
+    CHECK(unused_of(R"(
+pub const Held = struct {
+    pub a: i32,
+    import lib;
+    import extra as named;
+    pub import extra as shown;
+    pub const go = fn(&self): i32 { return self.a + named.two; };
+};
+
+pub const run = fn(): i32 {
+    import extra as local;
+    { import lib as inner; _ = inner.one; }
+    return 0;
+};
+)") == std::vector<std::string>{"lib", "local"});
+
+    // A type's own import is used through the type as well, in the file that declares it
+    CHECK(unused_of(R"(
+pub const Held = struct { import lib; import extra; };
+pub const n = Held.lib.one;
+)") == std::vector<std::string>{"extra"});
+}
+
+TEST_CASE("An import a test runs the tests of is only told to drop its name") {
+    CHECK(unused_of("test { import lib; { import extra; } }").empty());
+
+    const auto* written{GENERATE("test { import lib as named; }",
+                                 "test { const S = struct { import lib as named; }; _ = S; }")};
+    const auto  found{analyzed(written, warning_level::WARN)};
+    REQUIRE(found.warnings.size() == 1);
+    const auto fixes{found.warnings.begin()->get_fixes()};
+    REQUIRE(fixes.size() == 1);
+    CHECK(fixes.front().title == "Discard it with 'as _'");
+}
+
 TEST_CASE("Importing std, main and test_runner are never unused") {
     CHECK(unused_of(R"(
 import std;

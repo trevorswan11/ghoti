@@ -33,20 +33,24 @@ namespace ghoti::sema {
 
 namespace {
 
-// Where each identifier is spelled, a member after a `.` left out
+// Where each identifier is spelled, a member after a `.` and a module after `import` left out
 class spellings {
   public:
     explicit spellings(gsl::span<const syntax::token_t> tokens) {
         auto previous{syntax::token_type_t::END};
         for (const auto& token : tokens) {
             if (token.type == syntax::token_type_t::IDENT &&
-                previous != syntax::token_type_t::DOT) {
+                previous != syntax::token_type_t::IMPORT) {
                 // `@"name"` uses the name it spells
                 const std::string_view name{
                     token.is_raw_identifier()
                         ? std::string_view{owned_.emplace_back(token.materialize_raw_identifier())}
                         : token.slice};
-                at_[name].emplace_back<source_location>({token.line, token.column});
+                if (previous == syntax::token_type_t::DOT) {
+                    members_.emplace(name);
+                } else {
+                    at_[name].emplace_back<source_location>({token.line, token.column});
+                }
             }
             previous = token.type;
         }
@@ -67,8 +71,14 @@ class spellings {
         return false;
     }
 
+    // Whether `name` is spelled after a `.` anywhere in the file
+    [[nodiscard]] auto used_as_member(std::string_view name) const -> bool {
+        return members_.contains(name);
+    }
+
   private:
     ankerl::unordered_dense::map<std::string_view, std::vector<source_location>> at_;
+    ankerl::unordered_dense::set<std::string_view>                               members_;
     std::deque<std::string>                                                      owned_;
 };
 
@@ -318,6 +328,30 @@ class finder {
             {.name = name, .kind = kind, .named = named, .statement = statement});
     }
 
+    // Reports an import nothing before `end` names, where a `test` runs the tests of a `tested` one
+    auto unused_import(ast::node_id id, source_location end, bool tested) -> void {
+        const auto& import{tree_.get_as<ast::import_stmt>(id)};
+        const auto  named{import.get_name(tree_)};
+        if (!named || exempt(named->second) ||
+            ast::import_stmt::access(id) != ast::access_level::FILE) {
+            return;
+        }
+
+        // Loading std alone brings its panic handlers and test runner
+        const auto library{tree_.get_as_opt<ast::identifier_expr>(import.payload)};
+        if (library && (library->name == "std" || (tested && !import.alias))) { return; }
+
+        const auto at{span_of(ast::node_id{named->first})};
+        const bool local{end != file_end_};
+        if (spelled_.used(named->second, at.start, local ? at.start : source_location{0, 0}, end)) {
+            return;
+        }
+        // A type's own import is reached through the type too
+        if (members_.contains(id.get_index()) && spelled_.used_as_member(named->second)) { return; }
+        report(named->second, unused_kind::IMPORT, at, tested ? source_span{} : span_of(id));
+        out_.back().aliased = import.alias.has_value();
+    }
+
     // A private top-level declaration or an import nothing else in the file names
     auto top_level(ast::node_id id) -> void {
         if (const auto cfg{tree_.get_as_opt<ast::cfg_stmt>(id)}) {
@@ -326,24 +360,7 @@ class finder {
             }
             return;
         }
-        if (const auto import_node{tree_.get_as_opt<ast::import_stmt>(id)}) {
-            const auto named{import_node->get_name(tree_)};
-            if (!named || exempt(named->second) ||
-                ast::import_stmt::access(id) != ast::access_level::FILE) {
-                return;
-            }
-
-            // Loading std alone brings its panic handlers and test runner
-            const auto library{tree_.get_as_opt<ast::identifier_expr>(import_node->payload)};
-            if (library && library->name == "std") { return; }
-
-            const auto at{span_of(ast::node_id{named->first})};
-            if (!spelled_.used(named->second, at.start, {0, 0}, file_end_)) {
-                report(named->second, unused_kind::IMPORT, at, span_of(id));
-                out_.back().aliased = import_node->alias.has_value();
-            }
-            return;
-        }
+        if (tree_.get_as_opt<ast::import_stmt>(id)) { return unused_import(id, file_end_, false); }
 
         const auto decl{tree_.get_as_opt<ast::decl_stmt>(id)};
         if (!decl || decl->is_synthesized || decl->destructure) { return; }
@@ -413,7 +430,38 @@ class finder {
             }
             if (decl.has_modifier(ast::decl_modifiers::MUT)) { unwritten(name->name, at, *around); }
         }
+        imports(bodies);
         captures(std::move(bodies));
+    }
+
+    // An import in a body, or a private one among a type's members
+    auto imports(const std::vector<source_span>& bodies) -> void {
+        struct imported {
+            ast::node_id              id;
+            source_span               statement;
+            stdx::option<source_span> around{};
+        };
+        std::vector<source_span> tests;
+        for (const auto id : tree_.nodes_of<ast::test_stmt>()) { tests.emplace_back(span_of(id)); }
+        const auto tested{[&](const source_span& statement) {
+            return std::ranges::any_of(tests, [&](const source_span& test) {
+                return test.start <= statement.start && statement.end <= test.end;
+            });
+        }};
+
+        std::vector<imported> found;
+        for (const auto id : tree_.nodes_of<ast::import_stmt>()) {
+            if (members_.contains(id.get_index())) {
+                unused_import(id, file_end_, tested(span_of(id)));
+            } else {
+                found.emplace_back<imported>({.id = id, .statement = span_of(id)});
+            }
+        }
+        innermost_bodies(bodies, found);
+
+        for (const auto& [id, statement, around] : found) {
+            if (around) { unused_import(id, around->end, tested(statement)); }
+        }
     }
 
     // Whether a function literal is `@[naked]`, itself or through the declaration it initializes

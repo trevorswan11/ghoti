@@ -353,6 +353,14 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
         }
         TRY(settle_inferred(value, src));
 
+        // A test may still be about a module
+        if (const auto module{value.as_opt<module_ref>()}; module && !naming_test_subject_) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::TYPE_MISMATCH,
+                                fmt::format("'{}' is a module, which has no type", module->name));
+        }
+
         // A list of values is a tuple of them, as is a pack named as a value
         const auto pack{value.as_opt<pack_ref>()};
         if (pack || is_aggregate_literal(value)) {

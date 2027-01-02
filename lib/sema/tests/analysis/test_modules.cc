@@ -4,9 +4,12 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "gir/dumper.hh"
 #include "helpers/analysis.hh"
@@ -54,6 +57,69 @@ TEST_CASE("An import's declarations are reached through its module") {
             pub let mut counter: i32 = 0;
             pub const twice = fn(x: i32): i32 { return x * 2; };
             pub const Point = struct { pub x: i32, pub const get = fn(self): i32 { return self.x; }; };
+        )"},
+    })};
+    CHECK(outcome.built);
+}
+
+TEST_CASE("A module is no value, and an import in a body takes no `pub`") {
+    const auto codes_of{[](std::string_view body) {
+        mod::memory_loader loader;
+        loader.add("main.gh",
+                   fmt::format(R"(
+            import "lib.gh" as lib;
+            import "other.gh" as other;
+            const chosen = fn(): bool {{ return true; }};
+            pub const main = fn(): void {{ {} }};
+        )",
+                               body));
+        loader.add("lib.gh", "pub const K: i32 = 3;");
+        loader.add("other.gh", "pub const K: i32 = 4;");
+
+        std::vector<sema::error> codes;
+        for (const auto& found : helpers::diagnostics_of(loader, "main.gh", {}, {}).errors) {
+            codes.emplace_back(found.get_error());
+        }
+        return codes;
+    }};
+    using enum sema::error;
+    CHECK(codes_of("const named = lib; let again = named; _ = again.K;").empty());
+    CHECK(codes_of("const known = if (@sizeOf(u8) == 1) lib else other; _ = known.K;").empty());
+    CHECK(codes_of("_ = lib == other;") == std::vector{OPERATOR_TYPE_MISMATCH});
+    CHECK(codes_of("let x: void = lib; _ = x;") == std::vector{TYPE_MISMATCH});
+    CHECK(codes_of("return lib;") == std::vector{RETURN_TYPE_MISMATCH});
+    CHECK(codes_of("let x = if (chosen()) lib else other; _ = x;") == std::vector{TYPE_MISMATCH});
+    CHECK(codes_of("_ = @TypeOf(lib);") == std::vector{TYPE_MISMATCH});
+    CHECK(codes_of("lib;") == std::vector{UNUSED_RESULT});
+    CHECK(codes_of("pub import \"lib.gh\" as inner; _ = inner.K;") ==
+          std::vector{ILLEGAL_LOCAL_DECL_MODIFIER});
+}
+
+TEST_CASE("An import in a body or among a type's members reaches the same module") {
+    const auto outcome{built_files({
+        {"main.gh", R"(
+            import "lib.gh" as lib;
+            const Held = struct {
+                pub a: i32,
+                import "lib.gh" as held;
+                pub const go = fn(&self): i32 { return self.a + held.K; };
+            };
+            const local = fn(comptime T: type, x: T): T {
+                import "lib.gh" as inner;
+                let point: inner.Point = lib.Point{ .x = 1 };
+                inner.counter += point.x;
+                return x;
+            };
+            pub const main = fn(): i32 {
+                let held: Held = .{ .a = local(i32, 1) };
+                let n = blk: { import "lib.gh" as inner; break :blk inner.K; };
+                return held.go() + n + lib.counter;
+            };
+        )"},
+        {"lib.gh", R"(
+            pub const K: i32 = 3;
+            pub let mut counter: i32 = 0;
+            pub const Point = struct { pub x: i32 };
         )"},
     })};
     CHECK(outcome.built);

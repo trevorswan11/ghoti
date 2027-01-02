@@ -302,27 +302,15 @@ auto comp::entry::test_units() const -> std::vector<bool> {
         for (const auto decl : u.uir->root_namespace().decls) {
             const auto& d{u.uir->decl_at(decl)};
             if (d.kind != decl_kind::TEST || !d.node) { continue; }
-            // An import under a `@cfg` counts when AstGen lowered it
-            const auto& test{ast.get_as<ast::test_stmt>(*d.node)};
-            auto        stmts{ast.get_as<ast::block_stmt>(test.block).statements};
-            while (!stmts.empty()) {
-                const auto stmt{stmts.back()};
-                stmts.pop_back();
-                if (const auto cfg{ast.get_as_opt<ast::cfg_stmt>(ast::node_id{stmt})}) {
-                    for (const auto& arm : cfg->arms) {
-                        stmts.insert(stmts.end(), arm.items.begin(), arm.items.end());
-                    }
-                    continue;
-                }
-
-                const auto imports{u.uir->imports()};
-                const auto import{std::ranges::find_if(imports, [&](const import_info& info) {
-                    return info.node.get_index() == stmt.get_index() &&
-                           info.node.get_kind() == stmt.get_kind();
-                })};
-                if (import == imports.end() || !import->path) { continue; }
+            // However deep it sits, and under a `@cfg` only when AstGen lowered it
+            const ast::node_id block{ast.get_as<ast::test_stmt>(*d.node).block};
+            const auto         start{ast.location_of(block)};
+            const auto         end{ast.end_location_of(block)};
+            for (const auto& import : u.uir->imports()) {
+                const auto at{ast.location_of(import.node)};
+                if (!import.path || at < start || at >= end) { continue; }
                 for (const auto& target : c_.units()) {
-                    if (target.source->path != *import->path || found[target.index]) { continue; }
+                    if (target.source->path != *import.path || found[target.index]) { continue; }
                     found[target.index] = true;
                     frontier.emplace_back(&target);
                 }

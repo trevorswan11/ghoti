@@ -2926,3 +2926,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an `unroll while` or an `unroll` arm whose body has an error went on to its unroll limit, which took seconds where such loops are nested
 - Fixed: `ghoti fmt` moved a comment in what a `match` is on into its first arm, and refused the file for a `///` one
 - Fixed: `ghoti fmt` moved a comment after the `{` of an `if`, `while` or `for` into a type written in its condition
+- An unused import in a function, a test or a type is warned about, as one at the top of a file is
+- `test { ... }` runs the tests of a file it imports from an inner block or function, which it skipped without a word
+- A module no longer passes for a `void`: comparing two, giving one to a `void` variable, returning one, choosing one with a runtime `if` or asking for its `@TypeOf` is an error (breaking)
+- `pub import` inside a function or a test is an error, as `pub const` is (breaking)

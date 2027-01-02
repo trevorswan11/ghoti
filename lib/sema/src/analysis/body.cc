@@ -1222,7 +1222,9 @@ auto analyzer::type_of(const operand& op) -> types::type& {
         [&](anon_init) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
         [&](enum_literal) -> types::type& { return builtin(types::type_kind::ENUM_LITERAL); },
         [](const global_const& g) -> types::type& { return *g.type; },
-        [&](const module_ref&) -> types::type& { return builtin(types::type_kind::VOID_); },
+        [&](const module_ref& m) -> types::type& {
+            return comp_.ctx().get_module(*m.target->source);
+        },
         [&](cast_ref) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
         [&](pack_ref) -> types::type& { return builtin(types::type_kind::VOID_); },
         [&](implicit_call) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
