@@ -12,6 +12,7 @@
 #include "gir/instruction.hh"
 #include "helpers/analysis.hh"
 #include "helpers/astgen.hh"
+#include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
@@ -888,6 +889,28 @@ pub const f = fn(): Error {
     REQUIRE(found.errors.size() == 1);
     CHECK(found.errors[0].get_error() == sema::error::RETURN_TYPE_MISMATCH);
     CHECK(found.errors[0].get_error() == sema::error::RETURN_TYPE_MISMATCH);
+}
+
+TEST_CASE("A jump in an operand no one evaluates leaves the loop or block around it alone") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        test "jumps" {
+            let mut i: i32 = 0;
+            let mut n: u64 = 0;
+            while (i < 3) {
+                i = i + 1;
+                n = n + @sizeOf(@TypeOf(blk: {
+                    if (i == 1) { break; }
+                    if (i == 2) { continue; }
+                    break :blk i;
+                }));
+            }
+            let r = outer: {
+                n = n + @sizeOf(@TypeOf(blk: { if (i == 3) { break :outer 9; } break :blk i; }));
+                break :outer 3;
+            };
+            @expect(n == 16 and r == 3);
+        }
+    )") == 0);
 }
 
 } // namespace ghoti::tests

@@ -434,6 +434,17 @@ auto analyzer::analyze_nominal_decl(inst_id inst, types::type_kind kind) -> resu
         identity.insert(identity.end(), in_impl->params.begin(), in_impl->params.end());
     }
 
+    // A type that derives the interface whose default declares it is given that default as well
+    if (fn_ && fn_->made_depth > comp_.limits().recursion) {
+        return comp_.report(
+            u_,
+            src_of(inst),
+            sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+            fmt::format("This type ends a chain of more than {} types, each declared in a method "
+                        "made for the one before it; declare it outside the method",
+                        comp_.limits().recursion));
+    }
+
     auto& n{comp_.declare_nominal(u_, inst, kind, identity)};
     if (n.state == nominal_state::DECLARED && n.captures.empty()) {
         n.captures      = std::move(captures);
@@ -443,7 +454,10 @@ auto analyzer::analyze_nominal_decl(inst_id inst, types::type_kind kind) -> resu
             n.symbol_prefix = fmt::format("cap{}", n.type->get_symbol_table_idx());
         }
     }
-    if (n.state == nominal_state::DECLARED && !n.sealed && !n.bounds) { n.bounds = bounds_; }
+    if (n.state == nominal_state::DECLARED && !n.sealed) {
+        if (!n.bounds) { n.bounds = bounds_; }
+        if (fn_) { n.made_depth = fn_->made_depth; }
+    }
     if (enclosing && !n.enclosing) { n.enclosing.emplace(*enclosing); }
     if (in_impl && !n.enclosing_impl) { n.enclosing_impl.emplace(*in_impl); }
 

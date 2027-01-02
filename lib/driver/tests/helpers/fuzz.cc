@@ -46,15 +46,17 @@ namespace ghoti::tests::fuzz {
 
 namespace {
 
-constexpr usize                     MIN_SEED_LENGTH{40};
-constexpr usize                     MAX_SPAN{11};
-constexpr usize                     SIGNATURE_LENGTH{160};
-constexpr usize                     EXIT_LINE_LENGTH{100};
-constexpr usize                     REPORTED_PER_GROUP{4};
-constexpr usize                     BATCH_SIZE{64};
-constexpr usize                     SLOWEST_KEPT{5};
-constexpr usize                     MAX_STACKED_EDITS_LOG2{3};
-constexpr usize                     MAX_MUTANT_LENGTH{static_cast<const usize>(64 * 1'024)};
+constexpr usize MIN_SEED_LENGTH{40};
+constexpr usize MAX_SPAN{11};
+constexpr usize SIGNATURE_LENGTH{160};
+constexpr usize EXIT_LINE_LENGTH{100};
+constexpr usize REPORTED_PER_GROUP{4};
+constexpr usize BATCH_SIZE{64};
+constexpr usize SLOWEST_KEPT{5};
+constexpr usize MAX_STACKED_EDITS_LOG2{3};
+constexpr usize MAX_MUTANT_LENGTH{static_cast<const usize>(64 * 1'024)};
+// The most compile-time work a case may ask for, past the 5000 the feature programs need
+constexpr u64                       MAX_EVAL_LIMIT{10'000};
 constexpr std::chrono::milliseconds CASE_TIMEOUT{std::chrono::seconds{10}};
 constexpr auto COMPILATION_FAILED{static_cast<u32>(clap::error::COMPILATION_FAILED)};
 constexpr auto FORMATTING_FAILED{static_cast<u32>(clap::error::FORMATTING_FAILED)};
@@ -371,16 +373,22 @@ constexpr std::array<std::string_view, 13> CRASH_LITERALS{
 [[nodiscard]] auto find_source_location(std::string_view output) -> stdx::option<usize> {
     for (auto at{output.find("): ")}; at != std::string_view::npos;
          at = output.find("): ", at + 1)) {
+        // A file is named by its whole path, or from the folder ghoti was built in
         const auto drive{at + 3};
-        if (drive + 1 >= output.size() || std::isalpha(static_cast<u8>(output[drive])) == 0 ||
-            output[drive + 1] != ':') {
-            continue;
-        }
+        if (drive + 1 >= output.size()) { continue; }
+        const bool whole{std::isalpha(static_cast<u8>(output[drive])) != 0 &&
+                         output[drive + 1] == ':'};
+        const bool from_build{output[drive] == '.' &&
+                              (output[drive + 1] == '\\' || output[drive + 1] == '/')};
+        if (!whole && !from_build) { continue; }
         const auto line{
             stdx::string::substr(output, drive + 2, line_end(output, drive + 2) - (drive + 2))};
         for (const std::string_view ext : {".cc:", ".hh:"}) {
             for (auto e{line.find(ext)}; e != std::string_view::npos; e = line.find(ext, e + 1)) {
-                if (is_line_column(line, e + ext.size())) { return at; }
+                if (!is_line_column(line, e + ext.size())) { continue; }
+                // An assertion's own message comes first on its line, and tells it from others
+                const auto before{output.rfind('\n', at)};
+                return whole ? at : before == std::string_view::npos ? 0 : before + 1;
             }
         }
     }
@@ -539,7 +547,10 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
         const auto               text{path_utils::read_file(file)};
         std::vector<std::string> bodies;
         for (const auto raw : raw_strings(text)) { bodies.emplace_back(raw); }
-        for (auto& literal : string_literals(text)) { bodies.emplace_back(std::move(literal)); }
+        // Most ordinary strings are prose, which a crash marker is among
+        for (auto& literal : string_literals(text)) {
+            if (literal.contains(';')) { bodies.emplace_back(std::move(literal)); }
+        }
         for (usize i{0}; i < bodies.size(); ++i) {
             const auto& body{bodies[i]};
             if (body.size() < MIN_SEED_LENGTH ||
@@ -895,6 +906,44 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
     return join(tokens);
 }
 
+auto with_affordable_limits(std::string_view source) -> std::string {
+    const auto  tokens{tokenize(source)};
+    std::string out;
+    const auto  is_blank{[](std::string_view token) {
+        return token.find_first_not_of(" \t\r\n") == std::string_view::npos;
+    }};
+    for (usize i{0}; i < tokens.size(); ++i) {
+        out += tokens[i];
+        if (!tokens[i].starts_with("@setEval")) { continue; }
+        while (i + 1 < tokens.size() && is_blank(tokens[i + 1])) { out += tokens[++i]; }
+        if (i + 1 == tokens.size() || tokens[i + 1] != "(") { continue; }
+
+        // A literal like `0x7f` is several tokens, and only a plain small number is known to do
+        out += tokens[++i];
+        std::string written;
+        std::string limit;
+        bool        comment{false};
+        for (usize depth{0}; i + 1 < tokens.size(); ++i) {
+            const auto next{tokens[i + 1]};
+            // A bracket in a comment closes nothing
+            comment = (comment && !next.contains('\n')) || next.starts_with("//") ||
+                      (next == "/" && i + 2 < tokens.size() && tokens[i + 2].starts_with('/'));
+            if (!comment) {
+                if (next == ";" || (next == ")" && depth == 0)) { break; }
+                if (next == "(") { ++depth; }
+                if (next == ")") { --depth; }
+                if (!is_blank(next)) { limit += next; }
+            }
+            written += next;
+        }
+        const auto given{string_utils::parse_int<u64>(limit)};
+        out += limit.empty() || (given && *given <= MAX_EVAL_LIMIT)
+                   ? written
+                   : fmt::format("{}", MAX_EVAL_LIMIT);
+    }
+    return out;
+}
+
 auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_program)
     -> std::vector<fuzz_case> {
     std::mt19937_64        rng{seed};
@@ -904,7 +953,7 @@ auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_p
         for (usize k{0}; k < per_program; ++k) {
             cases.emplace_back<fuzz_case>({
                 .name   = fmt::format("s{}_{}_{}", seed, program.name, k),
-                .source = mutate(program.source, rng),
+                .source = with_affordable_limits(mutate(program.source, rng)),
             });
         }
     }
@@ -1286,7 +1335,7 @@ auto corpus::mutant(std::mt19937_64& rng, std::string name) -> fuzz_case {
         if (source.size() > MAX_MUTANT_LENGTH) { source.resize(MAX_MUTANT_LENGTH); }
     }
     if (fuzz::pick(rng, 4) == 0) { name += RELEASE_SUFFIX; }
-    return {std::move(name), std::move(source)};
+    return {std::move(name), with_affordable_limits(source)};
 }
 
 auto run_campaign(const harness&                        h,

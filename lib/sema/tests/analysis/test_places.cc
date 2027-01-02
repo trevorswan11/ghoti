@@ -756,4 +756,37 @@ TEST_CASE("A reference-typed field is rejected in an extern union") {
         sema::diagnostic{sema::error::ILLEGAL_REFERENCE_FIELD, std::pair{0UZ, 28UZ}});
 }
 
+TEST_CASE("What a writable view leads to keeps the access its owner expects") {
+    const auto        codes{[](std::string_view body) {
+        return helpers::analyze_rejected(
+                   fmt::format("pub const main = fn(): i32 {{\n"
+                               "    let k: i32 = 3;\n    let mut a: i32 = 1;\n    {}\n"
+                               "    return k + a;\n}};\n",
+                               body))
+            .codes();
+    }};
+    const std::vector mismatch{sema::error::TYPE_MISMATCH};
+    CHECK(codes("let mut p: ^mut i32 = ^mut a; let q: &mut ^i32 = &mut p; q = ^k;") == mismatch);
+    CHECK(codes("let mut p: ^mut i32 = ^mut a; let q: ^mut ^i32 = ^mut p; *q = ^k;") == mismatch);
+    CHECK(codes("let mut p = [_]^mut i32{ ^mut a }; let q: []mut ^i32 = p[..]; q[0] = ^k;") ==
+          mismatch);
+    CHECK(codes("let mut p: [1]^mut i32 = .{ ^mut a }; let q: &mut [1]^i32 = &mut p; q[0] = ^k;") ==
+          mismatch);
+    CHECK(codes("let p: [1]^i32 = .{ ^k }; let q: &[1]^mut i32 = &p; *(q[0]) = 9;") == mismatch);
+
+    // A view that can't be written through may promise less of what it leads to
+    helpers::expect_accepted(R"(
+pub const main = fn(): i32 {
+    let mut a: i32 = 4;
+    let mut p: ^mut i32 = ^mut a;
+    let q: &^i32 = &p;
+    let r: ^^i32 = ^p;
+    let ps: [1]^mut i32 = .{ ^mut a };
+    let s: [1]^i32 = ps;
+    let t: &[1]^i32 = &ps;
+    return *(*q) + *(*r) + *(s[0]) + *(t[0]);
+};
+)");
+}
+
 } // namespace ghoti::tests

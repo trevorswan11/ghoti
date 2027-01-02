@@ -186,4 +186,24 @@ TEST_CASE("An array a slice initializer names is sliced where it lives") {
     )");
 }
 
+TEST_CASE("A value only compile time has can't be made of one that only runtime knows") {
+    CHECK(helpers::raised("pub const f = fn(n: i32): i32 {"
+                          "    let words: [2]comptime_int = .{ n, 4 };"
+                          "    return words[1];"
+                          "};",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised("const P = struct { a: comptime_int, b: i32, };"
+                          "pub const f = fn(n: i32): i32 {"
+                          "    let p: P = .{ .a = 1, .b = n };"
+                          "    return p.a;"
+                          "};",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised("pub const f = fn(): i32 {"
+                          "    let words: [2]comptime_float = .{ 1, 2 };"
+                          "    let first = words[0];"
+                          "    return first[0];"
+                          "};",
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

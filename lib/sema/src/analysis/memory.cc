@@ -2143,6 +2143,11 @@ auto analyzer::read_only_capture(ref lhs) -> stdx::option<std::string> {
     const auto node{src_of(*at).as_opt<ast::node_id>()};
     const auto named{node ? u_.source->ast.get_as_opt<ast::identifier_expr>(*node) : stdx::none};
     if (!named) { return stdx::none; }
+    if (held->second.is<function_ref>() || comptime_value(held->second)) {
+        return fmt::format("'{}' is known at compile time, so the closure has no copy of it to "
+                           "change; copy it into a 'let mut' first",
+                           named->name);
+    }
     return fmt::format("'{0}' is captured {1}, so the closure can't write a part of it; capture "
                        "'mut {0}' to keep a copy the closure can change, or '&mut {0}' to change "
                        "the original",
@@ -2776,6 +2781,13 @@ auto analyzer::resolving_global(inst_id inst, decl_id decl, const source& src)
         (addressed->second && !d.has(decl_flags::MUT))) {
         return stdx::option<operand>{};
     }
+
+    // A type that takes its own global's address would ask for itself again
+    auto&      reading{comp_.early_types()};
+    const auto wanted{std::pair{u_.index, decl}};
+    if (std::ranges::contains(reading, wanted)) { return stdx::option<operand>{}; }
+    reading.emplace_back(wanted);
+    const auto done{gsl::finally([&] { reading.pop_back(); })};
 
     auto& type{*TRY(eval_type(mod().body(d.type_body), src))};
     if (type.get_kind() == types::type_kind::AUTO || type.get_kind() == types::type_kind::TYPE) {

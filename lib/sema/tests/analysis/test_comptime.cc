@@ -6,7 +6,9 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
@@ -1390,6 +1392,43 @@ TEST_CASE("`@comptimeSeed()` is the build's seed, the same everywhere in it") {
 
     const helpers::analysis_run given{SOURCE, {.comptime_seed = 0x123456789abcdef0}};
     CHECK(given.int_value("high") == 0x12345678);
+}
+
+TEST_CASE("A call that calls itself with the same arguments is reported at once") {
+    const auto source{GENERATE(as<std::string_view>{},
+                               "const f = fn(n: i32): i32 { return f(n) * 10; };\n",
+                               "const f = fn(comptime n: i32): i32 { return f(n) * 10; };\n")};
+    CAPTURE(source);
+    const helpers::analysis_run run{fmt::format("{}pub const X = f(1);\n", source)};
+    CHECK(run.codes() == std::vector{error::COMPTIME_RECURSION_LIMIT_EXCEEDED});
+    // Running into the limit has the same code
+    CHECK(run.messages().front().contains("calls itself with the same arguments"));
+}
+
+TEST_CASE("A call with the same arguments ends when memory outside it has changed") {
+    const helpers::analysis_run run{R"(
+        const down = fn(left: &mut i32): i32 {
+            if (left == 0) { return 0; }
+            left -= 1;
+            return 1 + down(left);
+        };
+        pub const X = blk: { let mut n: i32 = 4; break :blk down(&mut n); };
+    )"};
+    CHECK(run.int_value("X") == 4);
+}
+
+TEST_CASE("An element behind an undefined pointer is undefined") {
+    const helpers::analysis_run run{
+        "pub const f = fn(): i32 { const p: ^i32 = undefined; return p[0]; };\n"};
+    CHECK(run.codes().empty());
+}
+
+TEST_CASE("A compile-time slice of what has no items says so") {
+    const std::string_view value{GENERATE("0[..]", "true[0..1]")};
+    INFO(value);
+    const auto run{helpers::analyze_rejected(fmt::format("pub const x = {};", value))};
+    CHECK(run.codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(fmt::format("{}", run.out().diagnostics).contains("Can only index slices"));
 }
 
 } // namespace ghoti::tests

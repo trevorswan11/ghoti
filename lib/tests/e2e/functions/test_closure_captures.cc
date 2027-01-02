@@ -461,4 +461,137 @@ TEST_CASE("A `mut x` capture keeps its state across calls through a parameter (#
     )") == 4);
 }
 
+TEST_CASE("A closure inside changes the copy its enclosing closure keeps of a `let`") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let m = 5;
+            let owner = fn(): i32 |mut m| {
+                let add = fn(): void { m += 1; };
+                let more = fn(): void |&mut m| { m += 10; };
+                add();
+                more();
+                return m;
+            };
+            return owner() + owner() + m;
+        };
+    )") == 48);
+}
+
+TEST_CASE("What is known at compile time has no copy for a closure to change") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let m = fn(): i32 { return 1; };
+            let owner = fn(): i32 |mut m| {
+                let inner = fn(): i32 |&mut m| { return m(); };
+                return inner();
+            };
+            return owner();
+        };
+    )",
+                          sema::error::ILLEGAL_CLOSURE_CAPTURE));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            const m: i32 = 5;
+            let owner = fn(): i32 |mut m| {
+                let add = fn(): void |&mut m| { m += 1; };
+                add();
+                return m;
+            };
+            return owner();
+        };
+    )",
+                          sema::error::ILLEGAL_CLOSURE_CAPTURE));
+}
+
+TEST_CASE("A closure in a module-level constant's block may use what it captures in any branch") {
+    CHECK(helpers::compile_and_run(R"(
+        const picked = blk: {
+            const k: i32 = 7;
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else k; };
+            break :blk f;
+        };
+        const matched = blk: {
+            const k: i32 = 9;
+            break :blk fn(n: i32): i32 { return match (n) { 1 => 2, _ => k }; };
+        };
+        pub const main = fn(): i32 { return picked(4) * 10 + matched(1) + matched(3); };
+    )") == 81);
+}
+
+TEST_CASE("A function in a module-level constant's block may call itself by its name") {
+    CHECK(helpers::compile_and_run(R"(
+        const fact = blk: {
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else n * f(n - 1); };
+            break :blk f;
+        };
+        const known = blk: {
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else n * f(n - 1); };
+            break :blk f(5);
+        };
+        const generic = blk: {
+            let f = fn(n: auto): i32 { return if (n < 2) 1 else 2 + f(n - 1); };
+            break :blk f;
+        };
+        const both = blk: {
+            let k: i32 = 3;
+            let f = fn(n: i32): i32 { return if (n < 2) k else n * f(n - 1); };
+            break :blk f;
+        };
+        pub const main = fn(): i32 {
+            return fact(4) + known + generic(@as(i32, 3)) + both(2);
+        };
+    )") == 155);
+
+    // Handed on at compile time, where it is copied
+    CHECK(helpers::compile_and_run(R"(
+        const fact = blk: {
+            let f = fn(n: i32): i32 { return if (n < 2) 1 else n * f(n - 1); };
+            break :blk f;
+        };
+        const run = fn(comptime f: auto): i32 { return f(4); };
+        pub const main = fn(): i32 {
+            const k: i32 = 2;
+            let local = fn(n: i32): i32 { return if (n < 2) k else n * local(n - 1); };
+            return run(fact) + run(local);
+        };
+    )") == 72);
+}
+
+TEST_CASE("A closure's signature asks the type of what it captures") {
+    CHECK(helpers::compile_and_run(R"(
+        const pack = fn(args...): i32 {
+            let first = fn(): @TypeOf(args[0]) { return args[0]; };
+            let count = fn(x: auto): [args.len]@TypeOf(x) { return .{ x, x }; };
+            return first() + count(3)[1];
+        };
+        pub const main = fn(): i32 {
+            let n: i32 = 3;
+            const T = fn(x: @TypeOf(n)): @TypeOf(n);
+            let plain = fn(x: @TypeOf(n)): @TypeOf(n) { return x + n; };
+            let shared = fn(x: @TypeOf(n)): @TypeOf(n) |&n| { return x + n; };
+            let kept = fn(x: @TypeOf(n)): @TypeOf(n) |mut n| { n += x; return n; };
+            let made = fn(x: auto): @TypeOf(n) { return x + n; };
+            let thin: T = fn(x: i32): i32 { return x; };
+            let seven: i32 = 7;
+            _ = kept(1);
+            return plain(1) + shared(2) + kept(3) + made(4) + thin(5) + pack(seven, true);
+        };
+    )") == 38);
+}
+
+TEST_CASE("A closure in a type that captures a pack reads its own captures") {
+    CHECK(helpers::compile_and_run(R"(
+        const Make = fn(comptime args...): type {
+            return struct {
+                const f = fn(): usize {
+                    const k: usize = 3;
+                    const g = fn(): usize { return k; };
+                    return g() + args.len;
+                };
+            };
+        };
+        pub const main = fn(): i32 { return if (Make(1, 2).f() == 5) 0 else 1; };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

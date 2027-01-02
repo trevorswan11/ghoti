@@ -121,6 +121,10 @@ auto analyzer::target_of(ref r) -> target& {
     UNREACHABLE("AstGen only breaks to an enclosing block or loop");
 }
 
+auto analyzer::leaves_scratch(const target& t) const -> bool {
+    return std::cmp_less(&t - targets_.data(), scratch_targets_);
+}
+
 auto analyzer::arrive(target& t, const operand& value, const source& src) -> void {
     if (!t.exit) { t.exit = new_segment(); }
 
@@ -370,7 +374,8 @@ auto analyzer::analyze_block(inst_id inst) -> result<operand> {
     targets_.pop_back();
     const auto flowed{TRY(out)};
     if (!t.exit) { return flowed.yielded.value_or(void_value()); }
-    if (flowed.yielded && !terminated()) { arrive(t, *flowed.yielded, src); }
+    // Its end may be reached as well as its `break`s
+    if (!terminated()) { arrive(t, flowed.yielded.value_or(void_value()), src); }
     return finish_merge(t.arrivals, *t.exit, src);
 }
 
@@ -427,26 +432,12 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
           std::tuple{else_seg, else_body, !known.value_or(false)}}) {
         // The arm a known condition skips keeps its type errors, but no value it would compute
         switch_to(seg);
-        const auto reported{comp_.diagnostic_count()};
         const bool skipped{known && !taken};
+        auto       before{enter_skipped_arm()};
         untaken_ += skipped ? 1 : 0;
         const auto analyzed{analyze_body(body)};
         untaken_ -= skipped ? 1 : 0;
-        if (known && !taken && comp_.drop_value_errors(reported)) {
-            // An arm cut short by a dropped error leaves the segments it opened unreachable
-            const auto here{builder_.get_segment()->get_id()};
-            for (auto at{std::to_underlying(merge) + 1};
-                 gir_fn_->get_segment_opt(gir::segment_id{at});
-                 ++at) {
-                if (gir::segment_id{at} == here) { continue; }
-                switch_to(gir::segment_id{at});
-                if (!terminated()) { builder_.emit_unreachable(); }
-            }
-
-            switch_to(here);
-            if (!terminated()) { builder_.emit_unreachable(); }
-            continue;
-        }
+        if (skipped && drop_skipped_errors(std::move(before))) { continue; }
 
         const auto out{TRY(analyzed)};
         if (out.yielded && !terminated()) {
@@ -460,6 +451,29 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     }
 
     return finish_merge(arrivals, merge, src);
+}
+
+auto analyzer::enter_skipped_arm() const -> skipped_arm {
+    return {
+        .reports = comp_.mark_reports(), .segments = gir_fn_->segment_count(), .failed = failed_};
+}
+
+auto analyzer::drop_skipped_errors(skipped_arm before) -> bool {
+    if (!comp_.drop_value_errors(before.reports)) { return false; }
+    if (comp_.diagnostic_count() == before.reports.diagnostics) {
+        failed_ = std::move(before.failed);
+    }
+    // An arm cut short by a dropped error leaves the segments it opened unreachable
+    const auto here{builder_.get_segment()->get_id()};
+    for (usize at{before.segments}; at < gir_fn_->segment_count(); ++at) {
+        if (gir::segment_id{at} == here) { continue; }
+        switch_to(gir::segment_id{at});
+        if (!terminated()) { builder_.emit_unreachable(); }
+    }
+
+    switch_to(here);
+    if (!terminated()) { builder_.emit_unreachable(); }
+    return true;
 }
 
 auto analyzer::index_unless_run(result<operand> ran, gsl::span<const inst_id> body)
@@ -632,7 +646,12 @@ auto analyzer::analyze_break(inst_id inst) -> result<operand> {
         return void_value();
     }
 
-    arrive(target_of(d.bin.lhs), value, src);
+    auto& t{target_of(d.bin.lhs)};
+    if (leaves_scratch(t)) {
+        builder_.emit_unreachable();
+        return void_value();
+    }
+    arrive(t, value, src);
     return void_value();
 }
 
@@ -645,7 +664,11 @@ auto analyzer::analyze_repeat(inst_id inst) -> result<operand> {
     }
 
     const auto& t{target_of(operand_ref)};
-    emit_goto(*t.repeat);
+    if (leaves_scratch(t)) {
+        builder_.emit_unreachable();
+    } else {
+        emit_goto(*t.repeat);
+    }
     return void_value();
 }
 

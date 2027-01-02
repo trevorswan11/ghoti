@@ -740,12 +740,12 @@ test Allocator "crosses threads as a handle" {
     test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
-        let mut z = a.dupeZ("abc")?;
+        let z = a.dupeZ("abc")?;
         testing.expect_equal(state.allocated_bytes, 4uz)?;
         std.drop(move z);
         testing.expect_equal(state.freed_bytes, 4uz)?;
 
-        let mut empty = a.dupeZ("")?;
+        let empty = a.dupeZ("")?;
         testing.expect_equal(empty.items.len, 0uz)?;
         std.drop(move empty);
         testing.expect(

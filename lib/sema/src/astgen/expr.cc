@@ -313,8 +313,11 @@ auto generator::identifier(const source& src, source_location at, std::string_vi
                 return {add(tag::poison, {}, src), false};
             }
             if (!hit->crossed.empty()) {
-                const bool loaded{is_place && u == use::VALUE};
-                return {capture_ref(*hit, u, src), is_place && !loaded};
+                const auto captured{capture_ref(*hit, u, src)};
+                // A closure's own copy of a value is a place to a closure inside that borrows it
+                const auto& boundary{*hit->crossed.front()};
+                const auto& slot{boundary.captures[boundary.capture_index.at(name)]};
+                return {captured, u != use::VALUE && (is_place || slot.by_ref)};
             }
             if (is_place && u == use::VALUE) { return {add_un(tag::load, b.value, 0, src), false}; }
             const auto inst{as_inst(b.value)};

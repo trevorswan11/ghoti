@@ -359,6 +359,10 @@ class module_manager {
     [[nodiscard]] auto try_get_import(const module_t& from, const ast::import_stmt& import)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
+    // The same, only when it's loaded already
+    [[nodiscard]] auto find_import(const module_t& from, const ast::import_stmt& import) const
+        -> stdx::option<const module_t&>;
+
     // The module already loaded for `path`, `builtin` and the start module included
     [[nodiscard]] auto find_file_module(const std::filesystem::path& path)
         -> stdx::option<module_t&>;

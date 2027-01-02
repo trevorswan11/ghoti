@@ -503,4 +503,37 @@ TEST_CASE("an async fn that awaits itself is an error, since its frame would hol
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("`@TypeOf` asks an async body's operand for its type alone") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        const twice = async fn(x: i32): i32 { return x * 2; };
+        const part = fn(x: i32): builtin.Option(i32) { return if (x > 0) .some(x) else .none; };
+        const go = async fn(): builtin.Option(i32) {
+            const Awaited = @TypeOf(twice(1).await);
+            const Unwrapped = @TypeOf(part(1)?);
+            let y: Awaited = part(4)?;
+            return .some(y + twice(3).await + @as(i32, @sizeOf(Unwrapped)));
+        };
+        pub const main = fn(): i32 { return run(go()).unwrap_or(1); };
+    )")) == 14);
+}
+
+TEST_CASE("An error beside `@TypeOf` of a call leaves an async body nothing of it to drop") {
+    CHECK(helpers::raised(with_runtime(R"(
+        const twice = async fn(x: i32): i32 { return x * 2; };
+        const go = async fn(): i32 { return missing(@TypeOf(twice(1))); };
+        pub const main = fn(): i32 { return run(go()); };
+    )"),
+                          sema::error::UNDECLARED_IDENTIFIER));
+}
+
+TEST_CASE("An `errdefer |e|` no failure reaches needs nothing else to name its `Option`") {
+    CHECK(helpers::compile_and_run(R"(
+        const job = async fn(x: i32): builtin.Result(i32, u8) {
+            errdefer |e| { _ = e; }
+            return .ok(x);
+        };
+        pub const main = fn(): i32 { _ = job(1); return 6; };
+    )") == 6);
+}
+
 } // namespace ghoti::tests

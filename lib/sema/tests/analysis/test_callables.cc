@@ -2,8 +2,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
 
@@ -559,6 +562,200 @@ TEST_CASE("A VALUE capture loads once at env-construction and once at call time"
     CHECK(dump.contains("fn closure"));
     CHECK(dump.contains("self: &mut closure"));
     CHECK(dump.contains("alloca closure"));
+}
+
+TEST_CASE("A closure in a probe outside a function has nothing to capture from") {
+    helpers::expect_accepted("comptime { @assert(@compileErrors({\n"
+                             "    let n = 1;\n"
+                             "    _ = fn(): i32 |&n| { return n; };\n"
+                             "})[0] == .illegal_closure_capture); }\n");
+}
+
+TEST_CASE("A function type written in parentheses has no `self`") {
+    const auto source{GENERATE(as<std::string_view>{},
+                               "const S = struct { x: (fn(self): i32) };\n",
+                               "pub const f = fn(x: (fn(&self): i32)): void { _ = x; };\n")};
+    CAPTURE(source);
+    CHECK(helpers::raised(source, sema::error::ILLEGAL_SELF_PARAMETER));
+}
+
+TEST_CASE("A parameter's `impl Fn` can't name that parameter or a later one") {
+    const auto params{GENERATE(as<std::string_view>{},
+                               "h: impl Fn(i: usize): h",
+                               "h: impl Fn(i: h): usize",
+                               "h: impl Fn(i: @TypeOf(y)): usize, y: usize = 1")};
+    CAPTURE(params);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const g = fn({}): usize {{ return 1; }};\n"
+                    "const id = fn(i: usize): usize {{ return i; }};\n"
+                    "pub const main = fn(): i32 {{ return @intCast(i32, g(id)); }};\n",
+                    params))};
+    CHECK(run.codes() == std::vector{sema::error::UNDECLARED_IDENTIFIER});
+}
+
+TEST_CASE("A function value may not write through more than its type gives it, nor give less") {
+    CHECK(helpers::analyze_rejected(R"(
+        const H = struct { f: fn(x: &i32): void };
+        const put = fn(x: &mut i32): void { x = 9; };
+        pub const main = fn(): i32 { let h: H = .{ .f = put }; _ = h; return 0; };
+    )")
+              .codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(helpers::analyze_rejected(R"(
+        const k: i32 = 3;
+        const get = fn(): &i32 { return &k; };
+        const run = fn(f: fn(): &mut i32): void { let r = f(); r = 5; };
+        pub const main = fn(): i32 { run(get); return k; };
+    )")
+              .codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(built_source(R"(
+        const H = struct { f: fn(x: &mut i32): void };
+        const see = fn(x: &i32): void { _ = x; };
+        pub const main = fn(): i32 {
+            let h: H = .{ .f = see };
+            let mut n: i32 = 4;
+            (h.f)(&mut n);
+            return n;
+        };
+    )")
+              .built);
+}
+
+TEST_CASE("A stored function value converts to a type that asks for more") {
+    CHECK(built_source(R"(
+        const see = fn(x: &i32): void { _ = x; };
+        const both = fn(f: fn(x: &i32): void, d: dyn Fn(x: &i32): void): i32 {
+            let g: fn(x: &mut i32): void = f;
+            let h: dyn Fn(x: &mut i32): void = d;
+            let mut n: i32 = 4;
+            g(&mut n);
+            h(&mut n);
+            return n;
+        };
+        pub const main = fn(): i32 { return both(see, see); };
+    )")
+              .built);
+    CHECK(helpers::analyze_rejected(R"(
+        const put = fn(x: &mut i32): void { x = 9; };
+        const use = fn(f: fn(x: &mut i32): void): void { let g: fn(x: &i32): void = f; _ = g; };
+        pub const main = fn(): i32 { use(put); return 0; };
+    )")
+              .codes() == std::vector{sema::error::TYPE_MISMATCH});
+}
+
+TEST_CASE("A function value taken or given by another is held to what it is used for") {
+    // `outer` calls what it takes with a `&mut i32`, which `inner` may ask less of
+    const auto program{[](std::string_view outer, std::string_view wanted) {
+        return fmt::format(
+            "const outer = fn(f: fn(x: {}i32): void): void {{ _ = f; }};\n"
+            "const run = fn(g: fn(f: fn(x: {}i32): void): void): void {{ _ = g; }};\n"
+            "pub const main = fn(): i32 {{ run(outer); return 0; }};\n",
+            outer,
+            wanted);
+    }};
+    CHECK(built_source(program("&mut ", "&")).built);
+    CHECK(helpers::analyze_rejected(program("&", "&mut ")).codes() ==
+          std::vector{sema::error::TYPE_MISMATCH});
+}
+
+TEST_CASE("A C-variadic function can't be called for what only compile time has") {
+    const std::string_view result{GENERATE(
+        "comptime_float { return 1.5; }", "comptime_float { return; }", "type { return i32; }")};
+    const std::string_view extra{GENERATE("", ", 1, 2")};
+    INFO(result << extra);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const f = fn(n: i32, ...): {}; pub const g = fn(): void {{ _ = f(0{}); }};",
+                    result,
+                    extra))};
+    CHECK(run.codes() == std::vector{sema::error::TYPE_MISMATCH});
+    CHECK(fmt::format("{}", run.out().diagnostics).contains("can only run at runtime"));
+}
+
+TEST_CASE("A function type may name a runtime value only for its type") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): void {
+            let n: i32 = 0;
+            let f = fn(): if (true) void else 0 |n| {};
+        };
+    )",
+                          sema::error::MUTABLE_TYPE_BINDING));
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): void {
+            let n: usize = 0;
+            let f = fn(x: [n]i32): i32 { return x[0]; };
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("A closure's signature can't call one that captures a runtime value") {
+    const auto call{GENERATE("size()", "size(1, 2)")};
+    INFO(call);
+    CHECK(helpers::raised(fmt::format(R"(
+        pub const f = fn(n: usize): usize {{
+            let size = fn(): usize {{ return n; }};
+            let g = fn(): [{}]u8 {{ return undefined; }};
+            return g().len;
+        }};
+    )",
+                                      call),
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+}
+
+TEST_CASE("A callable behind a view that only reads has only to serve as the one asked for") {
+    const auto program{[](std::string_view view, std::string_view has, std::string_view wants) {
+        return fmt::format(R"(
+        const call = fn(cb: {0}^fn(x: {1}i32): void): void {{ _ = cb; }};
+        pub const main = fn(): void {{
+            let f: fn(cb: {0}^fn(x: {2}i32): void): void = call;
+            _ = f;
+        }};
+    )",
+                           view,
+                           has,
+                           wants);
+    }};
+    const auto view{GENERATE(as<std::string_view>{}, "&", "^", "[]", "&&")};
+    CAPTURE(view);
+    helpers::expect_accepted(program(view, "&mut ", "&"));
+    CHECK(helpers::raised(program(view, "&", "&mut "), sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(program("&mut ", "&mut ", "&"), sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("A callable's pointer keeps its alignment in the function that gives it") {
+    CHECK(helpers::raised(R"(
+        const same = fn(p: ^align(1) fn(): void): ^align(1) fn(): void { return p; };
+        pub const main = fn(): void {
+            let f: fn(p: ^align(1) fn(): void): ^align(16) fn(): void = same;
+            _ = f;
+        };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("A view of callables that only reads converts to one of callables that are given more") {
+    const auto program{[](std::string_view view, std::string_view has, std::string_view wants) {
+        return fmt::format(R"(
+        pub const use = fn(fs: {0}fn(x: {1}i32): void): void {{
+            let gs: {0}fn(x: {2}i32): void = fs;
+            _ = gs;
+        }};
+    )",
+                           view,
+                           has,
+                           wants);
+    }};
+    const auto view{GENERATE(as<std::string_view>{}, "[]", "&", "&^", "^^", "[]^")};
+    CAPTURE(view);
+    helpers::expect_accepted(program(view, "&", "&mut "));
+    CHECK(helpers::raised(program(view, "&mut ", "&"), sema::error::TYPE_MISMATCH));
+    CHECK(helpers::raised(program("[]mut ", "&", "&mut "), sema::error::TYPE_MISMATCH));
+    // So does one known at compile time
+    helpers::expect_accepted(R"(
+        const read = fn(x: &i32): void { _ = x; };
+        const ALL: []fn(x: &i32): void = &.{ read, read };
+        const ASKED: []fn(x: &mut i32): void = ALL;
+        pub const main = fn(): void { let mut n: i32 = 1; ASKED[1](&mut n); };
+    )");
 }
 
 } // namespace ghoti::tests

@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
+#include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
 #include "support/diagnostic.hh"
@@ -190,6 +191,59 @@ TEST_CASE("a body function meeting a requirement is checked against it (#882)") 
         impl W for F {}
 )",
                           sema::error::IMPL_SIGNATURE_MISMATCH));
+}
+
+TEST_CASE("an impl whose parameters only its interface fixes has to meet it") {
+    const auto source{[](std::string_view body) {
+        return fmt::format(R"(
+const Shape = fn(comptime T: type): type {{
+    return interface {{ const area = fn(&self, t: T): i32; }};
+}};
+const Code = struct {{ x: i32 }};
+impl(E: type) Shape(E) for Code {{ {} }}
+const use = fn(comptime X: type, x: &X): i32 where X: Shape(i32) {{ return x.area(1i32); }};
+pub const main = fn(): i32 {{ let c: Code = .{{ .x = 1 }}; return use(Code, &c); }};
+)",
+                           body);
+    }};
+    helpers::expect_accepted(
+        source("const area = fn(&self, t: E): i32 { _ = t; return self.x; };"));
+    CHECK(helpers::raised(source(""), sema::error::MISSING_IMPL_METHOD));
+    CHECK(helpers::raised(source("const area = fn(&self): i32 { return self.x; };"),
+                          sema::error::IMPL_SIGNATURE_MISMATCH));
+}
+
+TEST_CASE("an impl's method with no `self` needs a body as any other") {
+    const auto impl{
+        GENERATE(as<std::string_view>{},
+                 "impl builtin.From(i32) for Code { const from = fn(e: i32): Code; }",
+                 "impl(E: type) builtin.From(E) for Code { const from = fn(e: E): Code; }")};
+    CAPTURE(impl);
+    CHECK(helpers::raised(fmt::format(R"(
+const Code = struct {{}};
+{}
+const fails = fn(): builtin.Result(i32, i32) {{ return .err(1); }};
+pub const each = fn(): builtin.Result(i32, Code) {{ return fails()?; }};
+)",
+                                      impl),
+                          sema::error::FUNCTION_DECLARATION_MISSING_BODY));
+}
+
+TEST_CASE("`?` through an impl of `From` that lacks `from` is an error") {
+    const auto impl{
+        GENERATE(as<std::string_view>{},
+                 "impl builtin.From(High) for Code {}",
+                 "impl(E: type) builtin.From(E) for Code {}",
+                 "impl(E: type) builtin.From(E) for Code where (@typeInfo(E) == .enum) {}")};
+    CAPTURE(impl);
+    CHECK(helpers::raised(fmt::format(R"(
+const Code = struct {{}};
+const High = enum {{ c }};
+const high = fn(): builtin.Result(i32, High) {{ return .err(.c); }};
+pub const each = fn(): builtin.Result(i32, Code) {{ return high()?; }};
+{})",
+                                      impl),
+                          sema::error::MISSING_IMPL_METHOD));
 }
 
 TEST_CASE("only a function in the type's body meets a requirement (#882)") {
@@ -1199,6 +1253,83 @@ impl S {
     }
 }
 pub const main = fn(): i32 { let s: S = .{ .v = 4 }; return s.get(); };
+)");
+}
+
+TEST_CASE("A default that declares a type deriving its own interface is made for only so many") {
+    const auto run{helpers::analyze_rejected(R"(
+pub const main = fn(): i32 {
+    const I = interface {
+        pub const add = fn(&self): i32 { @[derive(I)] const R = struct {}; return 1; };
+    };
+    @[derive(I)] const S = struct {};
+    let s = S{};
+    return s.add();
+};
+)")};
+    CHECK(run.codes() == std::vector{sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED});
+}
+
+TEST_CASE("An impl may not write through more than its interface gives it, nor give less") {
+    const auto        codes{[](std::string_view required, std::string_view given) {
+        return helpers::analyze_rejected(
+                   fmt::format("const I = interface {{ pub const f = fn(&self{}; }};\n"
+                               "const k: i32 = 3;\n"
+                               "const S = struct {{ v: i32 }};\n"
+                               "impl I for S {{ pub const f = fn(&self{} {{ return &k; }}; }}\n"
+                               "pub const main = fn(): i32 {{ let s = S{{ .v = 1 }}; "
+                               "let d: &dyn I = &s; _ = d; return 0; }};\n",
+                               required,
+                               given))
+            .codes();
+    }};
+    const std::vector mismatch{sema::error::IMPL_SIGNATURE_MISMATCH};
+    CHECK(codes("): &mut i32", "): &i32") == mismatch);
+    CHECK(codes(", x: &i32): &i32", ", _: &mut i32): &i32") == mismatch);
+    CHECK(codes(", x: []i32): &i32", ", _: []mut i32): &i32") == mismatch);
+    CHECK(codes(", x: ^i32): &i32", ", _: ^mut i32): &i32") == mismatch);
+
+    // The same inside an array, and behind another view
+    CHECK(codes(", x: [1]^i32): &i32", ", _: [1]^mut i32): &i32") == mismatch);
+    CHECK(codes(", x: &^i32): &i32", ", _: &^mut i32): &i32") == mismatch);
+    // One could store a read-only pointer where the caller keeps one it writes through
+    CHECK(codes(", x: &mut ^mut i32): &i32", ", _: &mut ^i32): &i32") == mismatch);
+    // A `mut?` result may be written where its parameter may
+    CHECK(codes(", x: &mut? i32): &mut? i32", ", _: &mut? i32): &i32") == mismatch);
+
+    helpers::expect_accepted(R"(
+const I = interface {
+    pub const f = fn(&self, x: [1]^mut i32, y: &^mut i32): i32;
+    pub const g = fn<'a>(&self, x: &'a mut? i32): &'a i32;
+};
+const S = struct { v: i32 };
+impl I for S {
+    pub const f = fn(&self, x: [1]^i32, y: &^i32): i32 { return *(x[0]) + *(*y); };
+    pub const g = fn<'a>(&self, x: &'a mut? i32): &'a mut? i32 { return x; };
+}
+)");
+    // One that asks for less, or gives more, does all the interface says
+    helpers::expect_accepted(R"(
+const I = interface { pub const f = fn(&mut self, x: &mut i32): &i32; };
+const S = struct { v: i32 };
+impl I for S { pub const f = fn(&mut self, x: &i32): &mut i32 { self.v = *x; return &mut self.v; }; }
+pub const main = fn(): i32 {
+    let mut s = S{ .v = 1 };
+    let mut n: i32 = 4;
+    let d: &mut dyn I = &mut s;
+    return *d.f(&mut n);
+};
+)");
+}
+
+TEST_CASE("An impl that a probe gave up on is decided anew once it ends") {
+    helpers::expect_accepted(R"(
+const I = interface {};
+impl(comptime n: usize) I for [n]u8 where (n == 0 or @implements([n - 1]u8, I)) {}
+comptime {
+    @assert(!@compiles({ _ = @implements([129]u8, I); }));
+    @assert(@implements([64]u8, I));
+}
 )");
 }
 

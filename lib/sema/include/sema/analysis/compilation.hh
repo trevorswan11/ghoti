@@ -114,12 +114,20 @@ class compilation {
         usize        broken_impls;
         usize        failed_checks;
         bool         runtime_site;
+        bool         step_limit_reported;
         u32          outer_allocs;
         compilation& owner;
 
         speculation(compilation& comp) noexcept;
         ~speculation();
         MAKE_PINNED(speculation);
+    };
+
+    // How much was reported before an arm that never runs, whose value errors are dropped
+    struct report_mark {
+        usize diagnostics;
+        usize reports;
+        bool  step_limit_reported;
     };
 
     // What one `@compiles` or `@compileErrors` block changed, put back once it is answered
@@ -621,6 +629,11 @@ class compilation {
         return decls_[home->index][std::to_underlying(at)].status == decl_status::IN_PROGRESS;
     }
 
+    // The globals in progress whose written types are being read for their addresses
+    [[nodiscard]] auto early_types() noexcept -> std::vector<std::pair<u32, decl_id>>& {
+        return early_types_;
+    }
+
     // Where a declaration is analyzed: in a revised module's old unit when it was written there
     [[nodiscard]] auto home_of(const unit& u, decl_id decl) const -> placed_decl;
     // Whether `u` is a module's new or old unit in this analysis
@@ -780,6 +793,8 @@ class compilation {
     [[nodiscard]] auto warning_count() const noexcept -> usize { return warnings_.size(); }
     // Whether a speculative attempt is in progress, which never builds a compile-time closure
     [[nodiscard]] auto speculating() const noexcept -> bool { return speculating_ > 0; }
+    // Whether an error reported now may be dropped, by a speculation or a probe that ends
+    [[nodiscard]] auto drops_errors() const noexcept -> bool { return speculating() || probing(); }
     [[nodiscard]] auto speculations() const noexcept -> u32 { return speculating_; }
     // Whether the evaluation stands in for code that runs later, so must answer as that would
     [[nodiscard]] auto folds_for_runtime() const noexcept -> bool { return folds_for_runtime_; }
@@ -792,7 +807,6 @@ class compilation {
     auto note_differs_at_runtime() -> void {
         for (auto& frame : calls_) { frame.differs_at_runtime = true; }
     }
-    // Drops the value errors reported since `from`, which an arm that never runs can't have
     [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
     // Takes back what was reported since `s`, giving the text of a `@compileError` if that is all
     [[nodiscard]] auto take_compile_error(const speculation& s) -> stdx::option<std::string>;
@@ -817,7 +831,13 @@ class compilation {
         bodies_.emplace_back(&fn);
         return gsl::finally([this] { bodies_.pop_back(); });
     }
-    auto drop_value_errors(usize from) -> bool;
+    [[nodiscard]] auto mark_reports() const noexcept -> report_mark {
+        return {.diagnostics         = diagnostics_.size(),
+                .reports             = reports_,
+                .step_limit_reported = step_limit_reported_};
+    }
+    // Drops the value errors reported since `from`, which an arm that never runs can't have
+    auto drop_value_errors(const report_mark& from) -> bool;
     // Whether `code` is reported at `src` by a diagnostic with no note reading `unless_noted`
     [[nodiscard]] auto reported_at(const unit&      u,
                                    const source&    src,
@@ -1081,7 +1101,7 @@ class compilation {
     ankerl::unordered_dense::map<ip::index, std::string> shown_values_;
     // Impls matched to a target, which hold there only once `impl_instances_` says so
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
-        impl_matches_;
+                                                                               impl_matches_;
     ankerl::unordered_dense::map<gsl::not_null<const impl_entry*>, impl_names> impl_names_;
     // A type's impls as last matched in full
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<matched_impls*>>
@@ -1102,6 +1122,9 @@ class compilation {
     bool release_cycle_{false};
     // The targets of the impls being matched right now, whose lists are short of them until then
     std::vector<gsl::not_null<const types::type*>> matching_targets_;
+    // How many impls are being read right now, each to tell whether the one before applies
+    usize applying_depth_{0};
+    bool  applying_overflowed_{false};
     // How often an impl was passed over because its target was still resolving
     usize unresolved_impls_{0};
     // Impls whose parameters a target leaves to the interface asked for, by target
@@ -1234,7 +1257,10 @@ class compilation {
     // Each stand-in's knowledge by its id
     std::vector<gsl::not_null<stand_in_info*>> stand_ins_;
     u32                                        checking_bounds_{0};
-    u32                                        reading_requirements_{0};
+    // The literals whose bodies are being checked, outermost first
+    std::vector<std::pair<gsl::not_null<const unit*>, inst_id>> bodies_in_check_;
+    std::vector<std::pair<u32, decl_id>>                        early_types_;
+    u32                                                         reading_requirements_{0};
     // How many compile-time calls deep a check still indexes branches, one inside a constructor
     usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;

@@ -797,7 +797,8 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
                                            values.size()));
     }
 
-    if (a_.is_comptime()) {
+    // An array of untyped numbers has no runtime form
+    if (a_.is_comptime() || types::only_at_comptime(type)) {
         std::vector<stdx::option<ip::index>> elements;
         for (const auto& given : values) {
             const auto value{TRY(a_.coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
@@ -810,17 +811,12 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
     const auto                           slot{a_.builder_.emit_alloca(type)};
     std::vector<stdx::option<ip::index>> known;
     for (u64 i{0}; const auto& given : values) {
-        // A `[N]type` holds no runtime value
-        if (elem.get_kind() != types::type_kind::TYPE) {
-            const auto at{a_.builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {a_.usize_constant(i)}, elem)};
-            const auto value{TRY(a_.coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
-            known.emplace_back(a_.comptime_value(value));
-            a_.builder_.emit_store(gir::value{at, elem}, TRY(a_.as_runtime(value, src)))
-                .is_initializer = true;
-        }
-
-        ++i;
+        const auto at{a_.builder_.emit_get_element_ptr(
+            gir::value{slot, type}, {a_.usize_constant(i++)}, elem)};
+        const auto value{TRY(a_.coerce_to(given, elem, src, {.what = use_site::kind::STORE}))};
+        known.emplace_back(a_.comptime_value(value));
+        a_.builder_.emit_store(gir::value{at, elem}, TRY(a_.as_runtime(value, src)))
+            .is_initializer = true;
     }
 
     if (arr.null_terminated) {

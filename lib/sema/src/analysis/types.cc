@@ -1148,12 +1148,11 @@ auto type_checks::check_extern_type(const types::type& type, const source& src) 
 }
 
 auto type_checks::analyze_func(inst_id inst) -> result<operand> {
+    // A closure's own instruction, which comes after, declares its body with what it captures
+    if (callables{a_}.wrapping_closure(inst)) { return a_.void_value(); }
     if (!a_.declaring_ || !a_.is_comptime()) {
-        // A literal in a runtime body is a function of its own, or the body of a closure after it
-        if (a_.fn_ && !a_.declaring_) {
-            if (callables{a_}.wrapping_closure(inst)) { return a_.void_value(); }
-            return callables{a_}.local_function(inst, {});
-        }
+        // A literal in a runtime body is a function of its own
+        if (a_.fn_ && !a_.declaring_) { return callables{a_}.local_function(inst, {}); }
 
         // A literal a top-level statement holds is checked like a function nothing calls
         if (a_.statement_ && !a_.fn_) {
@@ -1185,8 +1184,6 @@ auto type_checks::analyze_func(inst_id inst) -> result<operand> {
         return a_.declare_further_literal(inst, a_.member_context_here());
     }
 
-    // A closure's own instruction declares it, with what it captures
-    if (a_.closure_declares(inst)) { return a_.void_value(); }
     // Only the literal the declaration yields takes its name, one nested in its value is apart
     if (!declares_literal(a_.mod(), a_.mod().decl_at(*a_.declaring_), inst)) {
         a_.declared_ = a_.declaring_;

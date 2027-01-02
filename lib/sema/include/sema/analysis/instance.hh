@@ -431,6 +431,11 @@ struct instance {
     // What the body of such a one was found to do with what its parameters borrow
     stdx::option<body_borrows> borrows{};
 
+    // One the linker finds, which no function literal of its module declares
+    [[nodiscard]] auto is_extern() const noexcept -> bool {
+        return linkage == gir::linkage::EXTERN;
+    }
+
     // The first call that led to it, which what is wrong with this instance alone points back to
     [[nodiscard]] auto asked_by() const noexcept -> stdx::option<const instance_use&> {
         if (made_at) { return *made_at; }
@@ -535,7 +540,9 @@ struct generic_fn {
 struct member_context {
     std::vector<ip::index> captures{};
     // The captures holding a pack, as an array of its values
-    std::vector<u32>           pack_captures{};
+    std::vector<u32> pack_captures{};
+    // The capture slot of a literal's own name, which it calls itself by
+    stdx::option<u32>          self_capture{};
     stdx::option<types::type&> self_type{};
     // The prefix a ctor instance's members are named under: `Box__u8`
     std::string_view       symbol_prefix{};
@@ -660,6 +667,18 @@ struct generic_binding {
     stdx::option<ast::type_modifier::modifier> self_modifier{};
     // Arguments an `impl Fn` parameter picked a method for, by position
     std::vector<std::pair<usize, operand>> picked{};
+};
+
+// How a generic is called once its arguments are bound
+struct bound_call {
+    const source&                   src;
+    const stdx::option<gir::value>& env;
+    // How many arguments were given before its defaults filled the rest in
+    usize listed_first;
+    // Whether a helper runs those defaults
+    bool runs;
+    // Whether the first argument is the receiver, which the call didn't list
+    bool receiver;
 };
 
 // How many compile-time frames one analysis may make by default

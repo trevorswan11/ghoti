@@ -512,6 +512,7 @@ auto comp::generics::declare_generic(const unit&           u,
         .bounds        = member.bounds,
         .enclosing     = enclosing,
     }))};
+    fn.self_capture = member.self_capture;
     return generic_ref{&fn};
 }
 
@@ -1204,9 +1205,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         for (const auto& bound : bounds) {
             if (!bounds_param(bound, i) || !arg.is<method_set>()) { continue; }
             for (const auto listed : bound.interfaces) {
-                if (const auto named{as_inst(listed)}; named && !sig.values_.contains(*named)) {
-                    TRY(sig.prepare(*named));
-                }
+                TRY(sig.prepare_bound(g.func, listed));
                 TRY(pick_for(*TRY(sig.resolve_type(listed, param_src))));
             }
         }
@@ -1926,14 +1925,35 @@ auto analyzer::call_generic(generic_fn&                     g,
         }
     }
 
+    const bound_call how{
+        .src = src, .env = env, .listed_first = listed_first, .runs = runs, .receiver = receiver};
     // An arm a known condition skips runs no call, so it makes no new instance, which a
     // recursion ending on a compile-time argument would otherwise keep making
-    auto& returned{*binding.return_type};
-    if (untaken_ > 0 && returned.get_kind() != types::type_kind::AUTO &&
+    auto&         returned{*binding.return_type};
+    const operand unmade{comp_.constants().intern(ip::undefined_value{}, returned)};
+    const bool    makes_type{returned.get_kind() == types::type_kind::TYPE};
+    if (untaken_ > 0 && !makes_type && returned.get_kind() != types::type_kind::AUTO &&
         !comp_.has_instance(binding.key)) {
-        return operand{comp_.constants().intern(ip::undefined_value{}, returned)};
+        return unmade;
     }
+    // The types its code names are made, and one that can't be there is unknown
+    if (untaken_ > 0 && makes_type) {
+        const auto before{comp_.speculate()};
+        const auto arms{std::exchange(untaken_, 0)};
+        auto       made{call_bound(g, std::move(args), std::move(binding), how)};
+        untaken_ = arms;
+        if (made) { return made; }
+        comp_.abandon(before);
+        return unmade;
+    }
+    return call_bound(g, std::move(args), std::move(binding), how);
+}
 
+auto analyzer::call_bound(generic_fn&           g,
+                          std::vector<call_arg> args,
+                          generic_binding       binding,
+                          const bound_call&     how) -> result<operand> {
+    const auto& src{how.src};
     // A recursion that ran past the limit has reported it, and any new instance would go on
     if (comp_.growth_of(g).runaway && !comp_.has_instance(binding.key)) {
         return stdx::err{stop::POISON};
@@ -1941,13 +1961,14 @@ auto analyzer::call_generic(generic_fn&                     g,
     auto& made{*TRY(comp::generics{comp_}.instance_for(g, std::move(binding)))};
     TRY(note_made_at(g, made, src));
     if (calling_) { left_out{*this}.note_settled(*calling_, g, made, args); }
-    auto& target{runs ? *TRY(comp::default_args{comp_}.helper_for(made, listed_first, u_, src))
-                      : made};
+    auto& target{how.runs
+                     ? *TRY(comp::default_args{comp_}.helper_for(made, how.listed_first, u_, src))
+                     : made};
 
     // Each argument a parameter's slot takes, with a type parameter's left undefined
     std::vector<operand> values;
     for (usize i{0}; i < target.bindings.size(); ++i) {
-        if (runs && i >= listed_first) { break; }
+        if (how.runs && i >= how.listed_first) { break; }
         const auto& bound{target.bindings[i]};
         if (bound.pack_size) {
             // A `comptime` pack's values are bound in the instance
@@ -1969,7 +1990,7 @@ auto analyzer::call_generic(generic_fn&                     g,
         const auto slot{values.size()};
         if (args[i].written && slot < target.params.size()) {
             const use_site site{.what      = use_site::kind::ARGUMENT,
-                                .arg_index = i + 1 - (receiver ? 1 : 0),
+                                .arg_index = i + 1 - (how.receiver ? 1 : 0),
                                 .callee    = comp_.callee_name(target)};
             if (auto borrowed{TRY(calls{*this}.borrow_argument(
                     *target.params[slot], *args[i].written, site, src))}) {
@@ -1981,9 +2002,9 @@ auto analyzer::call_generic(generic_fn&                     g,
         values.emplace_back(std::move(args[i].value));
     }
 
-    ASSERT(!target.env || env, "a capturing local generic is called through its binding");
-    call_env_       = env;
-    receiver_first_ = receiver;
+    ASSERT(!target.env || how.env, "a capturing local generic is called through its binding");
+    call_env_       = how.env;
+    receiver_first_ = how.receiver;
     return call_following_poly(target, std::move(values), src, false);
 }
 
@@ -2153,9 +2174,7 @@ auto analyzer::check_bound(analyzer&         sig,
     std::vector<held_bound> held;
     for (const auto interface_ref : bound.interfaces) {
         // A bound whose speculative read failed is read again, to report why
-        if (const auto named{as_inst(interface_ref)}; named && !sig.values_.contains(*named)) {
-            TRY(sig.prepare(*named));
-        }
+        TRY(sig.prepare_bound(g.func, interface_ref));
         const auto  interface{TRY(sig.value_of(interface_ref, m.src_of(param)))};
         const auto  index{comptime_value(interface)};
         const auto& pool{comp_.constants()};
@@ -2429,6 +2448,12 @@ auto params_of(const module_t& m, gsl::span<const inst_id> body) -> std::vector<
     return params;
 }
 
+auto is_bodyless(const module_t& m, inst_id func) -> bool {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32();
+    return (rec.u32_field() & flags::BODYLESS) != 0;
+}
+
 auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention {
     record_reader rec{m, m.data_of(func).pl.extra};
     rec.skip_body().skip_body().skip_body();
@@ -2580,6 +2605,19 @@ auto analyzer::prepare(inst_id inst) -> result<void> {
     // The text of a string is read where it is used
     if (mod().tag_of(inst) == tag::str) { return {}; }
     values_.insert_or_assign(inst, TRY(analyze_inst(inst)));
+    return {};
+}
+
+auto analyzer::prepare_bound(inst_id func, ref bound) -> result<void> {
+    const auto named{as_inst(bound)};
+    if (!named || values_.contains(*named)) { return {}; }
+
+    // What it's made of comes before it, and may be what couldn't be read
+    record_reader rec{mod(), mod().data_of(func).pl.extra};
+    for (const auto inst : rec.body_field()) {
+        if (mod().tag_of(inst) != tag::param && !values_.contains(inst)) { TRY(prepare(inst)); }
+        if (inst == *named) { break; }
+    }
     return {};
 }
 

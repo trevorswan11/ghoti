@@ -1274,9 +1274,12 @@ impl(S: type) TryFrom(S) for isize where (may_not_fit(S, isize)) {
 impl(E: type, n: usize) TryFrom([]E) for [n]E where E: Copy {
     const Error = WrongLength;
 
-    pub const try_from = fn(value: []E): Result([n]E, WrongLength) {
+    pub const try_from = fn(value: []E): Result(@This(), WrongLength) {
         if (value.len != n) return .err(.wrong_length);
-        let mut out: [n]E = undefined;
+        // One with a sentinel needs it written, which `@splat` does
+        const ends = n != 0 and @typeInfo(@This()).array.sentinel;
+        let mut out: @This() =
+            if comptime (n == 0) .{} else if comptime (ends) @splat(value[0]) else undefined;
         for (value, 0..) |item, i| {
             out[i] = item;
         }

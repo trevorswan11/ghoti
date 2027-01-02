@@ -31,6 +31,7 @@
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/instance.hh"
+#include "sema/analysis/messages.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
@@ -199,12 +200,6 @@ namespace {
     std::vector<gsl::span<const inst_id>> bodies;
     for (u32 i{0}, count{rec.count()}; i < count; ++i) { bodies.emplace_back(rec.body_field()); }
     return bodies;
-}
-
-[[nodiscard]] auto is_bodyless(const module_t& m, inst_id func) -> bool {
-    record_reader rec{m, m.data_of(func).pl.extra};
-    rec.skip_body().skip_body().skip_body().skip_u32();
-    return (rec.u32_field() & flags::BODYLESS) != 0;
 }
 
 // Impls may weaken mutability (not strengthen), must match ptr/ref, and preserve `mut?`
@@ -838,12 +833,18 @@ auto comp::conformance::unmet_binding(types::type& target, types::type& iface)
         return stdx::option<std::string>{
             fmt::format("its `{}` isn't known here", bound->names.front())};
     }
+    // The `i32` a mutable array holds is the same type, where `&i32` and `&mut i32` are two
+    const auto  is_same{[&](types::type& a, types::type& b) {
+        const bool views{types::pointee_of(a) || a.get_kind() == types::type_kind::SLICE};
+        return &a == &b || (!views && a.get_kind() == b.get_kind() &&
+                            c_.ctx_.pool.with_const(a, true) == c_.ctx_.pool.with_const(b, true));
+    }};
     const auto& at{n->owner->uir->src_of(n->inst)};
     for (usize i{0}; i < bound->names.size(); ++i) {
         const auto name{bound->names[i]};
         auto&      wanted{*bound->types[i]};
         const auto value{TRY(comp::dyn{c_}.associated_value(*n, applied, name, at))};
-        if (c_.constants().is_type(value) && &c_.constants().type_at(value) == &wanted) {
+        if (c_.constants().is_type(value) && is_same(c_.constants().type_at(value), wanted)) {
             continue;
         }
         const auto have{c_.constants().is_type(value)
@@ -962,7 +963,8 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
         param.skip_str();
         const auto wanted{eval(param.body_field())};
         if (!wanted) { break; }
-        if (!types::is_same_unqualified(*wanted, *got->params[p])) {
+        // A caller gives what the interface asks for, which the impl may not write through more
+        if (!types::serves_as(*wanted, *got->params[p])) {
             return differs(fmt::format("parameter {} type", p - first + 1));
         }
     }
@@ -974,7 +976,7 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
         return differs(fmt::format("kind, which must be `{} fn`,", keywords_of(*kind)));
     }
     const auto& compared{kind && made ? *made->yields : got->return_type};
-    if (const auto wanted{eval(ret)}; wanted && !types::is_same_unqualified(*wanted, compared)) {
+    if (const auto wanted{eval(ret)}; wanted && !types::serves_as(compared, *wanted)) {
         return differs("return type");
     }
     return stdx::none;
@@ -1181,11 +1183,14 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     const auto  written{
         [&](std::string_view name) { return comp::impls::written_in(*applied.entry, name); }};
 
-    // A derive brings the impls its interface requires along, but not what they bind
+    // A derive brings the impls its interface requires along, but not what they bind, nor a `!J`
     const bool derived{is_derived(*applied.entry)};
     if (applied.interface) {
         for (const auto& required : required_of(*iface, *applied.target, true).found) {
-            if (derived && required.type->get_kind() != types::type_kind::BOUND) { continue; }
+            const bool denies{types::negated_interface(*required.type).has_value()};
+            if (derived && !denies && required.type->get_kind() != types::type_kind::BOUND) {
+                continue;
+            }
             // `J(Name = T)` asks for an impl of `J`, and then for what it binds
             auto&      wanted{types::bound_interface(*required.type)};
             const auto impls{c_.impls_of(*applied.target, wanted)};
@@ -1196,7 +1201,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                 fmt::format("`{}` requires `{}` here",
                                             iface_name,
                                             c_.ctx_.type_display_name(*required.type)))};
-            if (impls->empty() && derived) { continue; }
+            if (impls->empty() && derived && !denies) { continue; }
             if (!impls->empty()) {
                 const auto unmet{unmet_binding(*applied.target, *required.type)};
                 if (!unmet || !*unmet) { continue; }
@@ -1300,6 +1305,14 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         const auto& d{mm.decl_at(own ? own->decl : *written_decl)};
         const auto  func{declared_func(mm, d)};
         if (!func) { continue; }
+        // One with no `self` would be a constant that holds the function type it spells
+        if (is_bodyless(mm, *func)) {
+            DISCARD(c_.report(mu,
+                              mm.src_of(*func),
+                              sema::error::FUNCTION_DECLARATION_MISSING_BODY,
+                              std::string{messages::METHOD_WITHOUT_BODY}));
+            continue;
+        }
         const source method_src{*d.node};
         auto         wrong{shape_misfit(*iface, method, mm, *func)};
         if (!wrong) {

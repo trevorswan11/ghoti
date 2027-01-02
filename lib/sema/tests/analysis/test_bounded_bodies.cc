@@ -641,4 +641,22 @@ TEST_CASE("reading the backing integer of an undefined enum is an error") {
     CHECK(run.codes() == std::vector{sema::error::COMPTIME_EVALUATION_FAILED});
 }
 
+TEST_CASE("a jump in an unrolled loop a generic body's check can't run is still read") {
+    const std::string_view jump{GENERATE("break", "continue")};
+    INFO(jump);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const f = fn(comptime n: i32): i32 {{ unroll for ((0)..) |i| {{ "
+                    "if (0 == 0) {{ {}; }} _ = i; }} return n; }}; "
+                    "pub const g = fn(): i32 {{ return f(2); }};",
+                    jump))};
+    CHECK(run.codes() == std::vector{sema::error::UNROLLED_LOOP_COUNT_NOT_STATIC});
+}
+
+TEST_CASE("the body of a compile-time `while` that can't unwrap its condition is still read") {
+    const auto run{helpers::analyze_rejected(
+        "const f = fn(it: impl (while (0) |v| { _ = v; })): i32 { _ = it; return 1; }; "
+        "pub const g = fn(): i32 { return f(2); };")};
+    CHECK_FALSE(run.codes().empty());
+}
+
 } // namespace ghoti::tests

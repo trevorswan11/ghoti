@@ -613,4 +613,17 @@ TEST_CASE("ghoti lsp goes from an interface and its member to what implements th
     CHECK(starts_of("local").empty());
 }
 
+TEST_CASE("ghoti lsp keeps going after an interface is written where code runs") {
+    const std::string_view text{"pub const main = fn(): i32 {\n"
+                                "    interface { const Unit: type; }\n"
+                                "    return 0;\n"
+                                "};\n"
+                                "const ${x}x = 1;\n"};
+    lsp_session            session;
+    session.open(URI, text);
+    session.change(URI, text);
+    const auto hover = session.request("textDocument/hover", session.at(URI, "x"));
+    CHECK(hover["result"].dump().contains("x"));
+}
+
 } // namespace ghoti::tests

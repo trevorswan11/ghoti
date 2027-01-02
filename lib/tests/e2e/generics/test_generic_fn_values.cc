@@ -1,4 +1,7 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "module/sema/error.hh"
 
@@ -180,6 +183,24 @@ TEST_CASE("A generic body names the generic itself by its own name") {
             return f(@as(i32, 4)) + total;
         };
     )") == 10 + 5);
+}
+
+TEST_CASE("A generic function needs as many arguments as what holds it gives") {
+    const auto value{GENERATE("fn(x: auto): i32 { return 1; }",
+                              "fn(comptime n: i32): i32 { return n; }",
+                              "fn(comptime T: type, x: T): i32 { return 1; }")};
+    INFO(value);
+    CHECK(helpers::raised(fmt::format(R"(
+        const IntFn = dyn Fn(): i32;
+        pub const make = fn(): IntFn {{ return {}; }};
+    )",
+                                      value),
+                          sema::error::CLOSURE_SIGNATURE_MISMATCH));
+    CHECK(helpers::compile_and_run(R"(
+        const IntFn = dyn Fn(): i32;
+        const make = fn(): IntFn { return fn(x: auto = 3): i32 { return x; }; };
+        pub const main = fn(): i32 { return make()(); };
+    )") == 3);
 }
 
 } // namespace ghoti::tests

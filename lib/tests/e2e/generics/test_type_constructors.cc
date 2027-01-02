@@ -3,6 +3,7 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -1324,6 +1325,88 @@ TEST_CASE("A generic method of a ctor instance reads the instance's own constant
             return @intCast(i32, a * 30 + b * 3 + c);
         };
     )") == 96);
+}
+
+TEST_CASE("A type constructor is named by a member of the type it makes") {
+    CHECK(helpers::compile_and_run(R"(
+        const Wrap = fn(comptime T: type): type {
+            return struct {
+                x: T,
+                pub const Again = Wrap;
+                pub const get = fn(&self): &T { return &self.x; };
+            };
+        };
+        pub const main = fn(): i32 {
+            let w: Wrap(i32) = .{ .x = 4 };
+            let v: Wrap(i32).Again(u8) = .{ .x = 3 };
+            return w.get() + @as(i32, v.get());
+        };
+    )") == 7);
+}
+
+TEST_CASE("An arm a known condition skips may name a type nothing else makes") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime T: type): type { return struct { v: T }; };
+        const pick = fn(comptime n: i32): i32 {
+            match (n) {
+                0 => {},
+                _ => { let b: Box(u16) = .{ .v = 1 }; return b.v; },
+            }
+            return 5;
+        };
+        pub const main = fn(): i32 {
+            if (false) {
+                let b: Box(u8) = .{ .v = 1 };
+                let c = Box(u32){ .v = 2 };
+                return b.v + @as(Box(u64), .{ .v = 3 }).v + c.v;
+            }
+            return pick(0);
+        };
+    )") == 5);
+}
+
+TEST_CASE("An arm a known condition skips may name a type that can't be made there") {
+    const auto use{GENERATE("let y: IntOf(T) = x; return y;",
+                            "return same(IntOf(T), x);",
+                            "return @intCast(i32, @sizeOf(IntOf(T)));")};
+    INFO(use);
+    const auto program{[&](std::string_view condition) {
+        return fmt::format(R"(
+            const IntOf = fn(comptime T: type): type {{
+                if (T == i32) return T;
+                @compileError("not an int");
+            }};
+            const same = fn(comptime T: type, x: T): T {{ return x; }};
+            const f = fn(comptime T: type, x: T): i32 {{
+                if ({}) {{ {} }}
+                _ = x;
+                return 20;
+            }};
+            pub const main = fn(): i32 {{ return f(i8, 1) + f(i32, 4); }};
+        )",
+                           condition,
+                           use);
+    }};
+    CHECK(helpers::compile_and_run(program("T == i32")) == 24);
+    CHECK(helpers::raised(program("T != bool"), sema::error::COMPILE_ERROR_REACHED));
+}
+
+TEST_CASE("A skipped arm of a recursion may name a type past its end") {
+    CHECK(helpers::compile_and_run(R"(
+        const Nest = fn(comptime n: i32): type {
+            if (n == 0) return struct { v: i32 };
+            return struct { rest: Nest(n - 1), v: i32 };
+        };
+        const depth = fn(comptime n: i32, comptime T: type): i32 {
+            if (n > 0) { return 1 + depth(n - 1, Nest(n - 1)); }
+            return 0;
+        };
+        pub const main = fn(): i32 {
+            let late: Nest(5) = undefined;
+            _ = late;
+            return depth(4, u8);
+        };
+    )") == 4);
 }
 
 } // namespace ghoti::tests

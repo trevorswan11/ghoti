@@ -280,6 +280,8 @@ TEST_CASE("Fuzz signatures blank numbers at the earliest crash marker") {
     CHECK(fuzz::signature(run_with(3U, "Assertion failed: i < 12, line 345\nmore")) ==
           "Assertion failed: i < N, line N");
     CHECK(fuzz::signature(run_with(3U, "first\nlast line\n\n")) == "exit=3 last line");
+    CHECK(fuzz::signature(run_with(3U, "error\nno body (x): .\\lib/sema\\body.cc:16:7\nat x\n")) ==
+          "no body (x): .\\lib/sema\\body.cc:N:N");
     CHECK(fuzz::signature(run_with(spawn_child_timeout_exit_code, "")) == "exit=TIMEOUT ");
     CHECK(fuzz::signature(run_with(3U, "Assertion failed: x", fuzz::oracle::LSP)) ==
           "lsp: Assertion failed: x");

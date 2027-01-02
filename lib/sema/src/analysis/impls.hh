@@ -245,6 +245,9 @@ class impls {
     [[nodiscard]] auto
     match_impl(const impl_entry& entry, types::type& target, stdx::option<types::type&> wanted = {})
         -> result<stdx::option<impl_instance&>>;
+    // Counts an impl whose interface or `where` clause is read, which may ask the same of another
+    [[nodiscard]] auto begin_applying(const impl_entry& entry) -> result<void>;
+    auto               end_applying() -> void;
     // Whether a matched impl's `where` clause and a derive's fields let it apply
     [[nodiscard]] auto impl_holds(impl_instance& matched, stdx::option<types::type&> wanted = {})
         -> result<bool>;
@@ -350,6 +353,15 @@ class impls {
     // The impls of one group that hold for `target`, most specific only
     [[nodiscard]] auto settle_impls(types::type& target, impl_group& group)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // Checks the impls that hold for `target`, again later when the errors are dropped
+    auto check_held(types::type&                                   target,
+                    stdx::option<types::type&>                     iface,
+                    gsl::span<const gsl::not_null<impl_instance*>> held) -> void;
+    // `match_impl` and `impl_holds` with nothing known yet
+    [[nodiscard]] auto
+    match_anew(const impl_entry& entry, types::type& target, stdx::option<types::type&> wanted)
+        -> result<stdx::option<impl_instance&>>;
+    [[nodiscard]] auto decide_holds(impl_instance& matched) -> result<bool>;
     // Whether a group's impls or its interface could give a member `name`
     [[nodiscard]] auto group_names(const impl_group& group, std::string_view name) -> bool;
 

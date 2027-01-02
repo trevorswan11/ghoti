@@ -85,6 +85,26 @@ TEST_CASE("A shadowing local still binds, so its uses report nothing more") {
                    {{error::SHADOWING_DECLARATION, std::pair{1UZ, 26UZ}}});
 }
 
+TEST_CASE("A method of a type declared in a method has a receiver of its own") {
+    helpers::expect_accepted(R"(
+const S = struct {
+    x: i32,
+    pub const f = fn(&self): i32 {
+        const In = struct { y: i32, pub const g = fn(&self): i32 { return self.y; }; };
+        let n: In = .{ .y = 3 };
+        return n.g() + self.x;
+    };
+};
+)");
+    // A function that is no method of such a type still hides the method's
+    CHECK(helpers::raised(R"(
+const S = struct {
+    pub const f = fn(&self): void { let g = fn(&self): i32 { return 1; }; _ = g; _ = self; };
+};
+)",
+                          error::SHADOWING_DECLARATION));
+}
+
 TEST_CASE("The prelude's module name can't be shadowed") {
     check_lowering("const f = fn(): void { let builtin = 1; _ = builtin; };",
                    {{error::SHADOWING_DECLARATION, std::pair{0UZ, 27UZ}}});

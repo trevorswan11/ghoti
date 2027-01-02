@@ -787,12 +787,22 @@ class definedness {
             if (t == tag::builtin && reads_tag_only(next, made)) { return true; }
             if (t == tag::for_iter && views(next, made)) { return true; }
             // A test takes only what its captures do, which is judged there
-            if ((t == tag::match || t == tag::unwrap_branch) &&
-                *a_.record(next).ref_field() == made) {
-                return true;
-            }
+            if (t == tag::match && matches(next, made)) { return true; }
+            if (t == tag::unwrap_branch && *a_.record(next).ref_field() == made) { return true; }
             return a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
         });
+    }
+
+    // Whether the `match` at `inst` tests `value`, alone or beside others
+    [[nodiscard]] auto matches(inst_id inst, ref value) const -> bool {
+        auto rec{a_.record(inst)};
+        if (const auto only{rec.ref_field()}) { return *only == value; }
+        rec.skip_u32();
+        for (auto count{rec.count()}; count > 0; --count) {
+            if (rec.ref_field() == value) { return true; }
+            rec.skip_str();
+        }
+        return false;
     }
 
     // Whether the builtin `call` reads no more of `value` than which variant it is
@@ -1605,12 +1615,12 @@ class definedness {
         const auto move_src{mod_.src_of(*held.cause)};
 
         // A bounded body's receiver moves only since nothing says its type can be copied
-        const auto  whole{inst_ref(order_[binding])};
-        const auto& type{*a_.type_owned(whole)};
-        const auto  root{types::move_only_root(marked_, type)};
+        const auto whole{inst_ref(order_[binding])};
+        const auto type{a_.type_owned(whole)};
+        const auto root{type ? types::move_only_root(marked_, *type) : stdx::none};
         if (root && root->get_kind() == types::type_kind::STAND_IN &&
             mod_.tag_of(*held.cause) == tag::field_call) {
-            return copy_of(at, whole, type);
+            return copy_of(at, whole, *type);
         }
         if (moved_under_defer(binding, at, held)) { return; }
 

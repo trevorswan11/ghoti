@@ -157,15 +157,7 @@ auto resolve_declaration(const mod::module_manager&        manager,
 auto imported_module(const mod::module_manager& manager,
                      const mod::module_t&       from,
                      const ast::import_stmt&    import_node) -> stdx::option<const mod::module_t&> {
-    if (const auto file{from.ast.get_as_opt<ast::string_expr>(import_node.payload)}) {
-        if (import_node.is_c_header) {
-            return manager.find_loaded_c_header(file->value, from.parent_path);
-        }
-        return manager.find_loaded((from.parent_path / file->value).lexically_normal());
-    }
-    const auto library{from.ast.get_as_opt<ast::identifier_expr>(import_node.payload)};
-    if (!library) { return stdx::none; }
-    return manager.find_loaded_library_module(library->name, from.parent_path);
+    return manager.find_import(from, import_node);
 }
 
 auto statement_of(const sema::index::symbol_ref& symbol) -> stdx::option<found_declaration> {

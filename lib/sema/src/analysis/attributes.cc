@@ -215,7 +215,15 @@ auto attributes::attribute_items(gsl::span<const inst_id> body)
     for (const auto inst : body) {
         if (a_.mod().tag_of(inst) == tag::str) { continue; }
         if (a_.mod().tag_of(inst) != tag::attribute) {
-            TRY(a_.prepare(inst));
+            const auto ready{a_.prepare(inst)};
+            if (!ready && ready.error() == stop::RUNTIME) {
+                return a_.comp_.report_runtime_need(
+                    a_.u_,
+                    a_.src_of(inst),
+                    sema::error::ILLEGAL_ATTRIBUTE,
+                    "An attribute's argument must be known at compile time");
+            }
+            TRY(ready);
             continue;
         }
 

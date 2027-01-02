@@ -204,4 +204,23 @@ TEST_CASE("A copy out of a reference is found whatever another turn of an `unrol
     CHECK(helpers::compile_and_run(with("&mut n, &mut n")) == 7);
 }
 
+TEST_CASE("A match on several values leaves a move-only one where it is") {
+    const auto program{[](std::string_view pattern, std::string_view value) {
+        return fmt::format(R"(
+            @[move_only] const Own = struct {{ n: i32 }};
+            const pick = fn(items: []Own, k: i32): i32 {{
+                return match (.{{ items[0], k }}) {{ .{{ {}, 0 }} => {}, .{{ _, _ }} => 3 }};
+            }};
+            pub const main = fn(): i32 {{
+                let items = [_]Own{{ .{{ .n = 7 }} }};
+                return pick(&items, 0) * 10 + pick(&items, 1);
+            }};
+        )",
+                           pattern,
+                           value);
+    }};
+    CHECK(helpers::compile_and_run(program("_", "4")) == 43);
+    CHECK(helpers::raised(program("|own|", "own.n"), sema::error::MOVE_ONLY_COPY));
+}
+
 } // namespace ghoti::tests

@@ -2430,10 +2430,11 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
                 u_, src, sema::error::COMPTIME_EVALUATION_FAILED, "index is undefined");
         }
 
-        // An undefined sequence's elements are undefined too
-        ASSERT(value.data.is<ip::undefined_value>() && elem_type,
+        // What an undefined sequence or pointer leads to is undefined too
+        const auto led_to{elem_type ? elem_type : pointee};
+        ASSERT(value.data.is<ip::undefined_value>() && led_to,
                "a known array, slice or pointer holds its elements or an address");
-        return pool.intern(ip::undefined_value{}, *elem_type);
+        return pool.intern(ip::undefined_value{}, *led_to);
     }
 
     const auto small{index->to_i128()};

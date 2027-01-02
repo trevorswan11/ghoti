@@ -66,6 +66,13 @@ struct measurement {
 
 [[nodiscard]] auto extent_of(const types::type& type, measurement& m) -> extent;
 
+// What a frame is laid out as, which its split must have settled first
+[[nodiscard]] auto settled_frame(const types::type& frame) -> const types::type& {
+    const auto settled{types::frame_layout(frame)};
+    ASSERT(settled, "a frame is measured only once its body is split");
+    return *settled;
+}
+
 // Each field's extent, none for one whose type is still being resolved
 [[nodiscard]] auto field_extents(gsl::span<const stdx::option<types::type&>> fields, measurement& m)
     -> std::vector<stdx::option<extent>> {
@@ -391,6 +398,10 @@ struct record_field {
             return union_extent(*un, m);
         }
         break;
+    case types::type_kind::FRAME: {
+        const auto held{extent_of(settled_frame(type), m)};
+        return {.size = held.size, .align = held.align, .spare = stdx::none};
+    }
     default: break;
     }
     return {.size  = size_of(type, m.layout),
@@ -463,17 +474,6 @@ auto union_layout_of(const types::union_t& un, const target::type_layout& layout
     measurement m{layout};
     return place_union(un, field_extents(un.fields, m), layout);
 }
-
-namespace {
-
-// What a frame is laid out as, which its split must have settled first
-[[nodiscard]] auto settled_frame(const types::type& frame) -> const types::type& {
-    const auto settled{types::frame_layout(frame)};
-    ASSERT(settled, "a frame is measured only once its body is split");
-    return *settled;
-}
-
-} // namespace
 
 auto align_of(const types::type& type, const target::type_layout& layout) -> usize {
     PROFILE_FINE_FUNCTION();

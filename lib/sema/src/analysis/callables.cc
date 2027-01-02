@@ -327,10 +327,14 @@ auto compilation::comptime_copy(const instance&                fn,
         const bool           holds{std::ranges::any_of(
             captures, [&](ip::index capture) { return holds_memory(constants(), capture); })};
         const member_context member{
-            .captures  = std::move(captures),
-            .self_type = fn.self_type,
-            .scope     = fn.scope,
-            .symbol    = lasting_name(symbol),
+            .captures      = std::move(captures),
+            .pack_captures = fn.pack_captures,
+            .self_capture  = fn.env ? fn.env->self_slot : fn.self_capture,
+            .self_type     = fn.self_type,
+            .scope         = fn.scope,
+            .impl          = fn.impl,
+            .bounds        = fn.bounds,
+            .symbol        = lasting_name(symbol),
         };
         const auto declared{TRY(declare_function(u, fn.decl, fn.func, member))};
         const auto copy{declared.as_opt<function_ref>()};
@@ -424,7 +428,7 @@ auto compilation::closure_generic(const types::type& type) -> stdx::option<gener
 }
 
 auto callables::wrapping_closure(inst_id func) const -> bool {
-    // Only the loads and captures of what the closure captures come between the two
+    // Only what reads the values the closure captures comes between the two
     const auto& m{a_.mod()};
     for (auto at{std::to_underlying(func) + 1}; at < m.instruction_count(); ++at) {
         const inst_id next{at};
@@ -434,7 +438,7 @@ auto callables::wrapping_closure(inst_id func) const -> bool {
             return as_inst(*rec.ref_field()) == func;
         }
 
-        if (t != tag::load && t != tag::capture) { return false; }
+        if (t != tag::load && t != tag::capture && t != tag::own_type) { return false; }
     }
 
     return false;
@@ -519,14 +523,15 @@ auto callables::names_itself(stdx::option<inst_id> from) const -> bool {
 auto callables::local_function(inst_id                                             func,
                                std::vector<ip::index>                              captures,
                                stdx::option<u32>                                   self_slot,
-                               std::vector<std::pair<u32, std::vector<ip::index>>> known_packs)
-    -> result<operand> {
+                               std::vector<std::pair<u32, std::vector<ip::index>>> known_packs,
+                               std::vector<u32> pack_captures) -> result<operand> {
     if (const auto known{a_.comp_.local_function_of(a_.u_, func, a_.fn_.get(), captures)}) {
         return *known;
     }
 
     auto member{a_.member_context_here()};
-    member.captures = std::move(captures);
+    member.captures      = std::move(captures);
+    member.pack_captures = std::move(pack_captures);
     return a_.comp_.declare_local(a_.u_,
                                   *a_.fn_,
                                   {.inst        = func,
@@ -548,7 +553,6 @@ auto callables::comptime_closure(inst_id inst) -> result<operand> {
     std::vector<ip::index>             known;
     std::vector<stdx::option<operand>> env;
     bool                               borrows{false};
-    const auto                         placeholder{capture_placeholder()};
     for (u32 i{0}; i < count; ++i) {
         const auto value_ref{*rec.ref_field()};
         const auto bits{rec.u32_field()};
@@ -575,21 +579,22 @@ auto callables::comptime_closure(inst_id inst) -> result<operand> {
             const auto held{at ? a_.comptime_value(a_.load_comptime(*at))
                                : a_.comptime_value(target)};
             if (!held) { return a_.comp_.needs_runtime(a_.u_, src); }
+            auto& type{a_.type_of(at ? a_.load_comptime(*at) : target)};
             env.emplace_back(operand{a_.comp_.new_alloc({
-                .type                = a_.type_of(at ? a_.load_comptime(*at) : target),
+                .type                = type,
                 .contents            = {.whole = *held, .parts = {}},
                 .frame               = a_.frame_,
                 .runtime_depth       = a_.absolute_runtime_depth(),
                 .keeps_comptime_type = false,
             })});
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(type));
             borrows = true;
             continue;
         }
 
         if (by_ref && at) {
             env.emplace_back(target);
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(a_.type_of(a_.load_comptime(*at))));
             borrows = true;
             continue;
         }
@@ -607,6 +612,7 @@ auto callables::comptime_closure(inst_id inst) -> result<operand> {
     }
     auto member{a_.member_context_here()};
     member.captures = std::move(known);
+    member.pack_captures.clear();
     return a_.comp_.declare_comptime_closure(
         a_.u_, *a_.fn_, func, std::move(member), std::move(env), a_.frame_);
 }
@@ -631,11 +637,59 @@ auto callables::known_capture(const operand& value) -> result<stdx::option<ip::i
 }
 
 auto callables::local_closure(inst_id inst) -> result<operand> {
+    // One with no body is the function type it spells, which captures nothing
+    record_reader rec{a_.record(inst)};
+    const auto    func{*as_inst(*rec.ref_field())};
+    if (is_bodyless(a_.mod(), func)) { return function_type(inst); }
+
     // A closure borrowing compile-time memory runs only there, as does one with no body around it
     if (!a_.fn_ || (a_.is_comptime() && captures_place(a_.mod(), inst))) {
         return comptime_closure(inst);
     }
     return closure_value(inst);
+}
+
+auto callables::runtime_type(ref value) -> stdx::option<types::type&> {
+    const auto inst{as_inst(value)};
+    const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
+    if (held == a_.values_.end()) { return stdx::none; }
+    const auto& op{held->second};
+    if (!op.is<place>() && !op.is<slot_value>() && !op.is<gir::value>()) { return stdx::none; }
+    return a_.type_of(op);
+}
+
+auto callables::function_type(inst_id inst) -> result<operand> {
+    const auto&   src{a_.src_of(inst)};
+    record_reader rec{a_.record(inst)};
+    const auto    func{*as_inst(*rec.ref_field())};
+    const auto    count{rec.count()};
+
+    auto member{a_.member_context_here()};
+    member.captures.clear();
+    member.pack_captures.clear();
+    for (u32 i{0}; i < count; ++i) {
+        const auto value{*rec.ref_field()};
+        rec.skip_u32().skip_str();
+        // The type may ask what a runtime value's type is, but never what it holds
+        if (const auto runtime{runtime_type(value)}) {
+            member.captures.emplace_back(capture_placeholder(*runtime));
+            continue;
+        }
+
+        const auto read{TRY(a_.resolve_value(value, src))};
+        if (const auto pack{read.as_opt<pack_ref>()}) {
+            std::vector<ip::index> elements;
+            for (const auto& element : a_.packs_[pack->index]) {
+                elements.emplace_back(capture_placeholder(a_.type_of(element)));
+            }
+            member.captures.emplace_back(pack_placeholder(elements));
+            member.pack_captures.emplace_back(i);
+            continue;
+        }
+        const auto index{TRY(known_capture(read))};
+        member.captures.emplace_back(index ? *index : capture_placeholder(a_.type_of(read)));
+    }
+    return a_.comp_.declare_function(a_.u_, a_.fn_->decl, func, member);
 }
 
 auto callables::closure_value(inst_id inst) -> result<operand> {
@@ -656,7 +710,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     std::vector<std::pair<u32, std::vector<ip::index>>> known_packs;
     std::vector<std::pair<u32, ip::index>>              folded;
     std::vector<stdx::option<ip::index>>                env_values;
-    const auto                                          placeholder{capture_placeholder()};
+    std::vector<u32>                                    pack_captures;
     const auto                                          methods{receiver_methods(a_.mod(), inst)};
 
     // A receiver is borrowed only when a method called on it writes through `&mut self`
@@ -709,7 +763,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         if (names_itself(from)) {
             self_slot.emplace(i);
             fields.emplace_back(stdx::none);
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(a_.builtin(types::type_kind::VOID_)));
             continue;
         }
 
@@ -735,8 +789,16 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                 address.emplace(slot->address);
                 held.emplace(*slot->type);
             }
-            ASSERT(address && held,
-                   "AstGen borrows only a `let mut` local or a copy the closure changes");
+            // The enclosing closure's `mut` copy of a function is the function, held nowhere
+            if (!address || !held) {
+                return a_.comp_.report(
+                    a_.u_,
+                    src,
+                    sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                    fmt::format("'{}' is known at compile time, so there is no copy of it for a "
+                                "closure to change",
+                                name));
+            }
             auto& captured{*held};
 
             // Called on only with methods that read it, it's a copy read where it's stored
@@ -747,7 +809,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                 fields.emplace_back(static_cast<u32>(captures.size()));
                 captures.emplace_back(types::closure_capture{
                     name, &captured, &captured, types::capture_mode::VALUE, true});
-                known.emplace_back(placeholder);
+                known.emplace_back(capture_placeholder(captured));
                 continue;
             }
 
@@ -756,7 +818,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             fields.emplace_back(static_cast<u32>(captures.size()));
             captures.emplace_back(
                 types::closure_capture{name, &captured, &storage, types::capture_mode::MUT_REF});
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(captured));
             continue;
         }
 
@@ -800,7 +862,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             fields.emplace_back(static_cast<u32>(captures.size()));
             captures.emplace_back(
                 types::closure_capture{name, &captured, &storage, types::capture_mode::REF});
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(captured));
             continue;
         }
 
@@ -821,26 +883,30 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                     typed.emplace_back(a_.comp_.constants().intern(ip::undefined_value{}, type));
                 }
 
+                known.emplace_back(pack_placeholder(typed));
+                pack_captures.emplace_back(i);
                 known_packs.emplace_back(i, std::move(typed));
                 fields.emplace_back(stdx::none);
-                known.emplace_back(placeholder);
                 continue;
             }
 
             // An empty pack has nothing to store
             if (elements.empty()) {
+                known.emplace_back(pack_placeholder({}));
+                pack_captures.emplace_back(i);
                 known_packs.emplace_back(i, std::vector<ip::index>{});
                 fields.emplace_back(stdx::none);
-                known.emplace_back(placeholder);
                 continue;
             }
             fields.emplace_back(static_cast<u32>(captures.size()));
             pack_slots.emplace_back(i, static_cast<u32>(elements.size()));
+            std::vector<ip::index> stand_ins;
             for (usize k{0}; k < elements.size(); ++k) {
                 const auto typed{TRY(a_.concrete(elements[k], src))};
                 auto&      captured{a_.type_of(typed)};
                 stored.emplace_back(TRY(a_.as_runtime(typed, src)));
                 stored.back().type.emplace(captured);
+                stand_ins.emplace_back(capture_placeholder(captured));
                 captures.emplace_back(types::closure_capture{
                     a_.comp_.lasting_name(fmt::format("{}#{}", name, k)),
                     &captured,
@@ -848,7 +914,8 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                     owned ? types::capture_mode::OWNED : types::capture_mode::VALUE});
             }
 
-            known.emplace_back(placeholder);
+            known.emplace_back(pack_placeholder(stand_ins));
+            pack_captures.emplace_back(i);
             continue;
         }
 
@@ -894,7 +961,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                 fields.emplace_back(static_cast<u32>(captures.size()));
                 captures.emplace_back(
                     types::closure_capture{name, &captured, &storage, types::capture_mode::REF});
-                known.emplace_back(placeholder);
+                known.emplace_back(capture_placeholder(captured));
                 continue;
             }
             named.emplace_back(named_capture{name, *held});
@@ -906,7 +973,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                                                          &captured,
                                                          owned ? types::capture_mode::OWNED
                                                                : types::capture_mode::VALUE});
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(captured));
             continue;
         }
 
@@ -919,7 +986,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             fields.emplace_back(static_cast<u32>(captures.size()));
             captures.emplace_back(
                 types::closure_capture{name, &captured, &storage, types::capture_mode::MUT_REF});
-            known.emplace_back(placeholder);
+            known.emplace_back(capture_placeholder(captured));
             continue;
         }
 
@@ -932,7 +999,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                                                      &captured,
                                                      owned ? types::capture_mode::OWNED
                                                            : types::capture_mode::VALUE});
-        known.emplace_back(placeholder);
+        known.emplace_back(capture_placeholder(captured));
     }
 
     if (a_.is_comptime() && !named.empty()) {
@@ -941,14 +1008,16 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         // A generic's instances read the known captures it was declared with
         if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             for (const auto& [slot, value] : folded) { known[slot] = value; }
-            auto plain{TRY(local_function(func, std::move(known)))};
+            auto plain{
+                TRY(local_function(func, std::move(known), {}, {}, std::move(pack_captures)))};
             if (!plain.is<generic_ref>()) { return a_.comp_.needs_runtime(a_.u_, src); }
             return plain;
         }
     }
 
     if (captures.empty()) {
-        return local_function(func, std::move(known), self_slot, std::move(known_packs));
+        return local_function(
+            func, std::move(known), self_slot, std::move(known_packs), std::move(pack_captures));
     }
     if (a_.is_comptime() && named.empty()) { return a_.comp_.needs_runtime(a_.u_, src); }
 
@@ -969,7 +1038,8 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     auto declared{a_.comp_.local_function_of(a_.u_, inst, a_.fn_.get(), known)};
     if (!declared) {
         auto member{a_.member_context_here()};
-        member.captures = std::move(known);
+        member.captures      = std::move(known);
+        member.pack_captures = std::move(pack_captures);
         stdx::option<types::type&> signature;
         if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             signature.emplace(*TRY(local_generic_signature(func, capture_refs)));
@@ -1000,8 +1070,20 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     return build_environment(env, stored);
 }
 
-auto callables::capture_placeholder() -> ip::index {
-    return a_.comp_.constants().intern(ip::undefined_value{}, a_.builtin(types::type_kind::VOID_));
+auto callables::capture_placeholder(types::type& type) -> ip::index {
+    return a_.comp_.constants().intern(ip::undefined_value{}, type);
+}
+
+auto callables::pack_placeholder(gsl::span<const ip::index> elements) -> ip::index {
+    auto&                                    pool{a_.comp_.constants()};
+    std::vector<stdx::option<ip::index>>     held;
+    std::vector<gsl::not_null<types::type*>> types;
+    for (const auto element : elements) {
+        held.emplace_back(element);
+        types.emplace_back(&a_.type_of(element));
+    }
+    return pool.intern(ip::aggregate_value{std::move(held)},
+                       a_.comp_.ctx().get_tuple(types, false));
 }
 
 auto callables::build_environment(const closure_env& env, gsl::span<const gir::value> stored)
@@ -1200,7 +1282,7 @@ auto callables::call_environment(
         }
     }
     if (count != body.params.size()) {
-        auto takes{counted_arguments(*body.owner->uir, body.func)};
+        auto takes{counted_arguments(body)};
         if (hidden) { takes.least = takes.most; }
         return a_.comp_.report(a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(takes, count));
     }
@@ -1231,13 +1313,21 @@ auto callables::call_environment(
     return gir::value{*result, ret};
 }
 
+auto callables::known_callable(const operand& op) -> stdx::option<ip::index> {
+    const auto index{a_.comptime_value(op)};
+    if (!index || known_is<ip::undefined_value>(a_.comp_.constants(), *index)) {
+        return stdx::none;
+    }
+    return index;
+}
+
 auto callables::comptime_callable(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     // A `^fn(...)` holds the function the same way, and is never null
     const auto pointer{target.get_data().as_opt<types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
     if (!signature.get_data().is<types::function>()) { return stdx::none; }
-    const auto index{a_.comptime_value(op)};
+    const auto index{known_callable(op)};
     if (const auto fn{op.as_opt<function_ref>()}) { TRY(where{a_}.require_met(*fn->fn, src)); }
     if (index && a_.comp_.const_function(*index)) { return operand{*index}; }
     TRY(reject_thin_closure(a_.type_of(op), target, src));
@@ -1291,6 +1381,21 @@ auto callables::instance_for_signature(generic_fn&            g,
                                src,
                                sema::error::NON_CALLABLE_EXPRESSION,
                                fmt::format("`{}` is not a function", g.name));
+    }
+
+    const auto& m{*g.owner->uir};
+    const auto  takes{counted_arguments(m, g.func)};
+    const auto  given{signature.params.size()};
+    const auto  receivers{params_marked(m, g.func, flags::PARAM_SELF).size()};
+    if (given < takes.least + receivers) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::CLOSURE_SIGNATURE_MISMATCH,
+            fmt::format("This generic function needs {} argument{}, and what holds it gives {}",
+                        takes.least + receivers,
+                        takes.least + receivers == 1 ? "" : "s",
+                        given));
     }
 
     std::vector<call_arg> args;
@@ -1349,7 +1454,7 @@ auto callables::as_thin_callable(const operand& op, types::type& target, const s
     if (named) {
         auto& type{*named->type};
         TRY(where{a_}.require_met(*named, src));
-        if (!types::is_same_unqualified(type, signature)) { return stdx::none; }
+        if (!types::is_fn_assignable(type, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*named, a_.u_, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*named);
@@ -1358,7 +1463,7 @@ auto callables::as_thin_callable(const operand& op, types::type& target, const s
     }
 
     // A `fn` is never null, so a `^fn` takes it as it is
-    if (!pointer || !types::is_same_unqualified(given, signature)) { return stdx::none; }
+    if (!pointer || !types::is_fn_assignable(given, signature)) { return stdx::none; }
     return operand{gir::value{TRY(a_.as_runtime(op, src)).data, target}};
 }
 

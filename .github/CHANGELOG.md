@@ -2887,3 +2887,36 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A tuple or a pack can be spread into a closure, as in `c(args...)`, and a generic closure can be held in a field
 - Fixed: the compiler ran without end on a `where` clause that calls its own function, on a generic that calls itself with a longer type each time, and on `@splat` into a global array of billions of elements
 - Fixed: a call that spreads a tuple, as in `f(args...)`, left what a `@[releases]` parameter frees usable, and was refused where it left off defaults or gave a value for a `&T`
+- Fixed: a function type in parentheses that names `self`, as in `struct { x: (fn(self): i32) }`, crashed the compiler, as did a closure with a capture clause in a `@compiles` outside a function
+- Fixed: a labeled block whose end is reached as well as its `break`, as in `a: { if (c) { break :a; } f(); }`, crashed the compiler
+- Fixed: a closure inside another couldn't change the copy that `|mut x|` keeps of a plain `let`, and crashed the compiler instead
+- Fixed: a type constructor named by a member of the type it makes crashed the compiler, as did reading through an undefined pointer
+- A compile-time call that calls itself with the same arguments is reported at once, not once the recursion limit is reached
+- Fixed: `ghoti fmt` refused a file with `impl` before a name on a hexadecimal literal
+- Fixed: a global whose type takes its own address, as in `const H: [^H]u8`, crashed the compiler
+- Fixed: a local function that calls itself, in a block that gives a module-level constant its value, crashed the compiler
+- Fixed: a parameter's `impl Fn(...)` that names the parameter itself or a later one crashed the compiler
+- Fixed: the compiler ran without end on a default method that declares a type deriving the method's own interface
+- Fixed: a closure in a block that gives a module-level constant its value crashed the compiler when a branch of an `if` or `match` gave what it captured
+- **Breaking:** an `impl` may not take a `&mut T` where the interface takes a `&T`, nor give a `&T` where it gives a `&mut T`, and a function value is held to the same. Either let safe code write to a constant
+- **Breaking:** a `&mut ^mut T` no longer converts to a `&mut ^T`, nor does any view that can be written through to one that says less of what it leads to. Storing a read-only pointer through it let safe code write to a constant. A `&^mut T` still converts to a `&^T`
+- Fixed: a local function that calls itself couldn't be given to a `comptime` parameter
+- Fixed: a `break` or `continue` in an `unroll for` whose count isn't known crashed the compiler, as did one in an operand of `@TypeOf` that leaves a block or loop around it
+- Fixed: calling a C-variadic function that returns a type like `comptime_float` crashed the compiler, and is an error now
+- Fixed: an attribute of a generic function whose argument only runtime knows crashed the compiler, and slicing a number at compile time didn't say what was wrong
+- Fixed: an impl whose interface or `where` clause asks for the impls of an ever larger type, as in `impl(T: type) I for T where Wrap(T): I`, crashed the compiler, and is an error now
+- Fixed: a compile-time `while (x) |v|` whose `x` can't be unwrapped crashed the compiler in a generic function's parameter types
+- **Breaking:** a type's name like `i32` can't be a label, as no `break` could name it. `ghoti fmt` refused a file with one on a `comptime` block
+- Fixed: `@TypeOf(x)` in a closure's parameters or result was `void` where `x` is a runtime value that it captures, and a function type that names one crashed the compiler or was refused
+- Fixed: a `let` of an array of untyped numbers, as in `let a: [2]comptime_int = .{ 3, 4 };`, or of a struct with a `comptime_int` field and a runtime value, compiled into a function that did nothing
+- Fixed: a closure written in a type that captures a pack crashed the compiler
+- Fixed: a call of an `extern` function with too few arguments crashed the compiler, or said that it takes none
+- Fixed: `@compiles` and `@compileErrors` checked only part of a function that reads `@returnAddress()`, as one that allocates does, and could miss its errors
+- Fixed: code that a condition known at compile time skips, as in `if (false) { let b: Box(u8) = make(); }`, couldn't name a type that nothing else in the program makes, with "expected a type, found a value of type 'type'"
+- Fixed: a generic function given to a `dyn Fn(): T` with too few parameters for it crashed the compiler
+- Fixed: an impl like `impl(E: type) From(E) for Code {}` that lacks a method of its interface, writes it with no body or gives it another signature was reported only where that method was called by name, and a `?` that needed its `from` crashed the compiler
+- Fixed: a function with an arm that a known condition skips, whose value the compiler could tell is out of range, as in `if (false) { let y = @as(u8, 300); }`, was accepted with a `return` missing elsewhere in it
+- A type declared inside a method can have methods that take `self`, which was an error as it hid the outer one
+- Fixed: `ghoti fmt` refused a file whose `// ghoti fmt: off` region ends on the line that closes what holds it, as it wrote the rest of that line twice
+- Fixed: `ghoti fmt` moved a comment to the first of several statements, fields or variants on its line, and it stays with the last
+- Fixed: find-references, rename and go-to-definition missed what generic code names through a module or a type when nothing instantiates it, which is also all of what uses a file while its braces don't match

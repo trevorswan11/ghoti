@@ -234,7 +234,7 @@ auto calls::call_expanding(const operand&       callee,
     }
 
     // A closure takes them after the environment it holds, a known one as its body's copy
-    const auto known{a_.is_comptime() ? a_.comptime_value(callee) : stdx::none};
+    const auto known{a_.is_comptime() ? callables{a_}.known_callable(callee) : stdx::none};
     if (const auto body{a_.comp_.closure_body(a_.type_of(callee))}) {
         if (!known) { return callables{a_}.call_closure(callee, *body, values, src); }
         const auto copy{TRY(a_.comp_.closure_function(*body, *known))};
@@ -368,7 +368,7 @@ auto calls::call_operand(const operand&       callee,
 
     if (const auto body{a_.comp_.closure_body(a_.type_of(callee))}) {
         // A known closure runs at compile time as its body's copy over the environment
-        if (const auto env{a_.comptime_value(callee)}; env && a_.is_comptime()) {
+        if (const auto env{callables{a_}.known_callable(callee)}; env && a_.is_comptime()) {
             const auto copy{TRY(a_.comp_.closure_function(*body, *env))};
             return call_function(*a_.comp_.const_function(copy), args, src, callee_src, false);
         }
@@ -936,7 +936,7 @@ auto calls::call_function(instance&            target,
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
         // One called through its type lists its receiver, which isn't counted
-        auto count{counted_arguments(*target.owner->uir, target.func)};
+        auto count{counted_arguments(target)};
         if (hidden) { count.least = count.most; }
         const usize receiver{target.self_modifier && !args.empty() ? 1UZ : 0UZ};
         if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
@@ -979,7 +979,7 @@ auto calls::literal_defaults(instance& target, usize given) -> result<std::vecto
     std::vector<operand> values;
     const auto&          m{*target.owner->uir};
     // An instance of a generic settles its own, and one behind an environment has it to pass
-    if (!target.bindings.empty() || target.env) { return values; }
+    if (!target.bindings.empty() || target.env || target.is_extern()) { return values; }
     record_reader rec{m, m.data_of(target.func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
     if (params.size() != target.params.size()) { return values; }
@@ -1097,6 +1097,15 @@ auto calls::call_with(instance&            target,
 
     // A return type or parameter holding types, like `Option(type)`, only exists at compile time
     const bool comptime_only{TRY(a_.comp_.settle_comptime_only(target, a_.u_, src))};
+    if (comptime_only && variadic) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'{}' takes C-variadic arguments, so it can only run at runtime, but its "
+                        "signature has types that only exist at compile time",
+                        a_.comp_.callee_name(target)));
+    }
 
     // A call returning `type` always runs at compile time
     if (a_.is_comptime() || comptime_only) {

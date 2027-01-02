@@ -654,6 +654,10 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         const auto reached{comp_.compile_errors_reached()};
         auto       value{tested_calls_.contains(inst) ? tested_call(inst) : analyze_inst(inst)};
         if (!value) {
+            // Nothing runs this again, so a value only compile time has is missing for good
+            if (!is_comptime() && !comp_.speculating_runtime() && value.error() == stop::RUNTIME) {
+                value = at_comptime_boundary(std::move(value), src_of(inst));
+            }
             // One tried at compile time that needs the running program is analyzed again for it
             if (!is_comptime() || value.error() != stop::RUNTIME) { failed_.insert(inst); }
             forget_untyped_target(inst);
@@ -1108,6 +1112,18 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
         // What depends on unreadable source has no value either
         if (comp_.saw_unreadable() && !comp_.speculating()) { return stdx::err{stop::POISON}; }
 
+        // A parameter has no value yet where its own type, or that of one before it, is read
+        if (!comp_.speculating() && std::to_underlying(inst) < mod().instruction_count() &&
+            mod().tag_of(inst) == tag::param) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::UNDECLARED_IDENTIFIER,
+                fmt::format("'{}' can't be used in its own type, or in that of a parameter before "
+                            "it",
+                            record(inst).str_field()));
+        }
+
         // Only a speculated signature reads a parameter it never bound
         ASSERT(comp_.speculating(), "a body reads only its own instructions' values");
         return comp_.needs_runtime(u_, src);
@@ -1228,6 +1244,13 @@ auto analyzer::denoted_type(const operand& op, const source& src)
         }
         const auto& found{type_of(op)};
         if (found.is_poison()) { return stdx::err{stop::POISON}; }
+        // An arm a known condition skips may name a type that can't be made for it
+        if (index && known_is<ip::undefined_value>(comp_.constants(), *index)) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::COMPTIME_EVALUATION_FAILED,
+                                "This type is undefined, so nothing can be made of it");
+        }
         return comp_.report(u_,
                             src,
                             sema::error::TYPE_MISMATCH,

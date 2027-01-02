@@ -15,6 +15,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/document_store.hh"
@@ -181,6 +182,8 @@ struct resolved_use {
     source_location            at;
     stdx::option<located_span> definition;
     std::string                hover;
+    // Whether the instances of a generic type it differently, which hover shows the first read of
+    bool per_instance;
 
     auto operator==(const resolved_use&) const -> bool = default;
 };
@@ -196,7 +199,11 @@ struct resolved_use {
 // A workspace whose every revision is analyzed over the kept base and afresh, to answer alike
 class edited_workspace {
   public:
-    edited_workspace(std::string_view tag, fixture files) : dir_{tag}, files_{std::move(files)} {
+    edited_workspace(std::string_view                     tag,
+                     fixture                              files,
+                     stdx::rc<const lsp::analysis_config> config = lsp::default_analysis_config())
+        : dir_{tag}, files_{std::move(files)}, config_{std::move(config)} {
+        store_.configure(config_);
         dir_.write("shapes.gh", files_.shapes);
         dir_.write("table.gh", TABLE);
         dir_.write("main.gh", files_.main);
@@ -293,9 +300,10 @@ class edited_workspace {
     }
 
     auto check() -> void {
+        INFO("check " << ++checks_);
         auto       inputs{store_.inputs()};
-        const auto base{
-            UNWRAP(layers().bases.serving(inputs.files, layers().base_parses, std::cerr))};
+        const auto base{UNWRAP(layers().bases.serving(
+            inputs.files, layers().base_parses, std::cerr, stdx::none, config_))};
         const auto sealed{base->digest()};
         const auto layered{analyzed(base)};
 
@@ -349,7 +357,13 @@ class edited_workspace {
             const auto hover{lsp::hover_at(context, module, at)};
             // A module under a revision names symbols of the old text of a file revised over it
             const auto definition{lsp::definition_location_at(snapshot.manager(), module, at)};
-            uses.emplace_back<resolved_use>({at, definition, hover ? hover->dump() : "none"});
+            const auto node{name.node()};
+            uses.emplace_back<resolved_use>({
+                .at           = at,
+                .definition   = definition,
+                .hover        = hover ? hover->dump() : "none",
+                .per_instance = node && module.index.per_instance(node->get_index()),
+            });
         }
         return uses;
     }
@@ -394,7 +408,12 @@ class edited_workspace {
                 REQUIRE(at < got.size());
                 INFO("flat:    " << describe(wanted));
                 INFO("layered: " << describe(got[at]));
-                CHECK(got[at] == wanted);
+                if (got[at].per_instance || wanted.per_instance) {
+                    CHECK(got[at].at == wanted.at);
+                    CHECK(got[at].definition == wanted.definition);
+                } else {
+                    CHECK(got[at] == wanted);
+                }
                 if (!wanted.definition) { continue; }
                 // Kept analysis may instantiate generics a fresh one skips, finding more uses
                 const auto layered_uses{uses_outside(layered, *wanted.definition, base)};
@@ -457,9 +476,10 @@ class edited_workspace {
     }
 
   private:
-    tempdir             dir_;
-    fixture             files_;
-    lsp::document_store store_{std::cerr};
+    tempdir                              dir_;
+    fixture                              files_;
+    stdx::rc<const lsp::analysis_config> config_;
+    lsp::document_store                  store_{std::cerr};
     // Each file the last revision reported in, with what it showed
     ankerl::unordered_dense::map<std::filesystem::path, std::string> reported_;
     ankerl::unordered_dense::set<std::filesystem::path>              held_;
@@ -467,6 +487,7 @@ class edited_workspace {
     ankerl::unordered_dense::set<std::filesystem::path> opened_;
     stdx::rc<lsp::analysis_snapshot>                    kept_;
     usize                                               revisions_{0};
+    usize                                               checks_{0};
 };
 
 // Typing, a type error and its fix inside functions, at both ends of the import graph
@@ -695,36 +716,37 @@ auto std_edits(std::string_view tag, fixture files) -> void {
     return out;
 }
 
-auto std_body_edits(std::string_view tag, fixture files) -> void {
-    edited_workspace workspace{tag, std::move(files)};
-    // The compiler's own workspace holds the source of `builtin`
+auto std_body_edits(std::string_view tag, fixture files, std::string_view edited) -> void {
+    // The compiler's own workspace holds std, tests and all, and the source of `builtin`
+    edited_workspace workspace{
+        tag,
+        std::move(files),
+        stdx::make_rc<const lsp::analysis_config>(lsp::analysis_config{.library_tests = true})};
     workspace.add_root(std_path("../sema/builtin.gh"));
     const auto before{workspace.revisions()};
-    for (const std::string_view relative : {"sort/mod.gh", "fmt/mod.gh", "mem/allocator.gh"}) {
-        const auto file{std_path(relative)};
-        INFO(file.generic_string());
-        const auto saved{workspace.text_of(file)};
-        workspace.edit(file, saved);
+    const auto file{std_path(edited)};
+    INFO(file.generic_string());
+    const auto saved{workspace.text_of(file)};
+    workspace.edit(file, saved);
 
-        workspace.edit(file, in_first_body(saved, "\n    const added_by_edit: i32 = 1;"));
-        workspace.edit(file, in_first_body(saved, "\n    const added_by_edit: i32 = true;"));
+    workspace.edit(file, in_first_body(saved, "\n    const added_by_edit: i32 = 1;"));
+    workspace.edit(file, in_first_body(saved, "\n    const added_by_edit: i32 = true;"));
+    CHECK(workspace.reported_in(file));
+    workspace.edit(file,
+                   in_first_body(saved,
+                                 "\n    const added_by_edit: i32 = 1;"
+                                 "\n    const pasted_by_edit: i32 = added_by_edit + 1;"
+                                 "\n    @assert(pasted_by_edit == 2);"));
+    // A statement still being written
+    for (const std::string_view unfinished :
+         {"\n    const added_by_edit: i32 = ", "\n    added_by_edit.", "\n    if (true) {"}) {
+        workspace.edit(file, in_first_body(saved, unfinished));
         CHECK(workspace.reported_in(file));
-        workspace.edit(file,
-                       in_first_body(saved,
-                                     "\n    const added_by_edit: i32 = 1;"
-                                     "\n    const pasted_by_edit: i32 = added_by_edit + 1;"
-                                     "\n    @assert(pasted_by_edit == 2);"));
-        // A statement still being written
-        for (const std::string_view unfinished :
-             {"\n    const added_by_edit: i32 = ", "\n    added_by_edit.", "\n    if (true) {"}) {
-            workspace.edit(file, in_first_body(saved, unfinished));
-            CHECK(workspace.reported_in(file));
-        }
-        workspace.edit(file, saved);
-        INFO(workspace.shown_in(file));
-        CHECK_FALSE(workspace.reported_in(file));
-        workspace.close(file);
     }
+    workspace.edit(file, saved);
+    INFO(workspace.shown_in(file));
+    CHECK_FALSE(workspace.reported_in(file));
+    workspace.close(file);
     // Most of these changed only a body, so they were checked over the analysis before them
     CHECK(workspace.revisions() > before);
 }
@@ -792,7 +814,16 @@ TEST_CASE("Edit scripts over a workspace that uses std match fresh analyses",
     SECTION("compile-time") { comptime_edits("incremental_std_comptime", std_fixture()); }
     SECTION("std files") { std_edits("incremental_std_std", std_fixture()); }
     SECTION("embedded files") { embed_edits("incremental_std_embed", std_fixture()); }
-    SECTION("bodies of std files") { std_body_edits("incremental_std_bodies", std_fixture()); }
+    // Each takes minutes, so they are sections of their own to run side by side
+    SECTION("bodies of std.sort") {
+        std_body_edits("incremental_std_sort", std_fixture(), "sort/mod.gh");
+    }
+    SECTION("bodies of std.fmt") {
+        std_body_edits("incremental_std_fmt", std_fixture(), "fmt/mod.gh");
+    }
+    SECTION("bodies of std.mem") {
+        std_body_edits("incremental_std_mem", std_fixture(), "mem/allocator.gh");
+    }
 }
 
 } // namespace ghoti::tests

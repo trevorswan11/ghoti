@@ -47,14 +47,19 @@ auto generator::visible(const binding& b) const noexcept -> bool {
         hidden_, [&b](const auto& range) { return b.seq > range.first && b.seq <= range.second; });
 }
 
-auto generator::shadowed(std::string_view name) const -> stdx::option<source_location> {
+auto generator::shadowed(std::string_view name, bool by_receiver) const
+    -> stdx::option<source_location> {
+    bool in_own_type{false};
     for (const auto& s : scopes_ | std::views::reverse | std::views::drop(1)) {
+        in_own_type = in_own_type || s->is_aggregate || s->is_impl;
         const auto found{s->index.find(name)};
         if (found == s->index.end()) { continue; }
 
         // A field or a method is reached through an instance, so a bare name seldom means one
         const auto& b{s->bindings[found->second]};
         if (b.kind == binding_kind::FIELD || b.takes_self) { continue; }
+        // The methods of a type declared in a method have receivers of their own
+        if (by_receiver && b.is_receiver && in_own_type) { continue; }
 
         // A defer copy can't see what was declared after its defer, so that can't be shadowed
         if (visible(b)) { return b.at; }
@@ -84,7 +89,7 @@ auto generator::declare(std::string_view name, source_location at, binding b, bo
     }
     // A shadowing name is still bound, so its uses don't each report a second error
     bool ok{true};
-    if (const auto previous{may_shadow ? stdx::none : shadowed(name)}) {
+    if (const auto previous{may_shadow ? stdx::none : shadowed(name, b.is_receiver)}) {
         report_redeclared(at,
                           sema::error::SHADOWING_DECLARATION,
                           fmt::format("Attempt to shadow identifier '{}'", name),

@@ -2,6 +2,8 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/types.hh>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -383,6 +385,35 @@ TEST_CASE("What stores a frame that only compile time makes stays out of the pro
         const known = total();
         pub const main = fn(): i32 { return known; };
     )") == 6);
+}
+
+TEST_CASE("A `yield` in an operand asked for its type hands nothing back") {
+    CHECK(helpers::compile_and_run(R"(
+        const both = gen fn(): i32 {
+            yield 1;
+            const T = @TypeOf(blk: { yield 2; break :blk @as(u8, 3); });
+            yield @as(i32, @sizeOf(T)) + 4;
+        };
+        pub const main = fn(): i32 {
+            let mut s: i32 = 0;
+            for (both()) |v| { s = s * 10 + v; }
+            return s;
+        };
+    )") == 15);
+}
+
+TEST_CASE("A long chain of generators in each other's frames is measured once each") {
+    std::string source{"const g0 = gen fn(): i32 { yield 1; };\n"};
+    for (usize i{1}; i < 40; ++i) {
+        source += fmt::format(
+            "const g{} = gen fn(): i32 {{ for (g{}()) |v| {{ yield v; }} }};\n", i, i - 1);
+    }
+    source += "pub const main = fn(): i32 {\n"
+              "    let mut s: i32 = 0;\n"
+              "    for (g39()) |v| { s += v; }\n"
+              "    return s;\n"
+              "};\n";
+    CHECK(helpers::compile_and_run(source) == 1);
 }
 
 } // namespace ghoti::tests

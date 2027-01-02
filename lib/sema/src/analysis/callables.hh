@@ -40,8 +40,8 @@ class callables {
     local_function(inst_id                                             func,
                    std::vector<ip::index>                              captures,
                    stdx::option<u32>                                   self_slot   = stdx::none,
-                   std::vector<std::pair<u32, std::vector<ip::index>>> known_packs = {})
-        -> result<operand>;
+                   std::vector<std::pair<u32, std::vector<ip::index>>> known_packs = {},
+                   std::vector<u32> pack_captures = {}) -> result<operand>;
     // What a capture known at compile time holds, a function that captures nothing included
     [[nodiscard]] auto known_capture(const operand& value) -> result<stdx::option<ip::index>>;
     // A closure of a runtime body, its environment built here
@@ -55,6 +55,8 @@ class callables {
         -> result<operand>;
     // The address of the closure `op` is, spilled when it has none
     [[nodiscard]] auto closure_address(const operand& op, const source& src) -> result<gir::value>;
+    // The compile-time value of a callable, none for a closure whose captures aren't known
+    [[nodiscard]] auto known_callable(const operand& op) -> stdx::option<ip::index>;
     [[nodiscard]] auto call_closure(const operand&       callee,
                                     instance&            body,
                                     gsl::span<const ref> args,
@@ -73,6 +75,12 @@ class callables {
     // A function or callable value as the erased `target`, none when it isn't one
     [[nodiscard]] auto as_erased_callable(const operand& op, types::type& target, const source& src)
         -> result<stdx::option<operand>>;
+    // Whether a capture's source is the binding the literal initializes, not analyzed yet
+    [[nodiscard]] auto names_itself(stdx::option<inst_id> from) const -> bool;
+    // What `captures` holds for a slot the body reads elsewhere, for the signature to ask its type
+    [[nodiscard]] auto capture_placeholder(types::type& type) -> ip::index;
+    // The same for a slot holding a pack of such `elements`
+    [[nodiscard]] auto pack_placeholder(gsl::span<const ip::index> elements) -> ip::index;
 
   private:
     using use_site = analyzer::use_site;
@@ -80,14 +88,14 @@ class callables {
   private:
     // The name the `let` right after a function literal binds it to
     [[nodiscard]] auto binding_name_of(inst_id value) const -> std::string_view;
-    // Whether a capture's source is the binding the literal initializes, not analyzed yet
-    [[nodiscard]] auto names_itself(stdx::option<inst_id> from) const -> bool;
     // A closure that only runs at compile time
     [[nodiscard]] auto comptime_closure(inst_id inst) -> result<operand>;
+    // The type of `value` where only the running program knows what it holds
+    [[nodiscard]] auto runtime_type(ref value) -> stdx::option<types::type&>;
+    // The function type that a literal with no body spells
+    [[nodiscard]] auto function_type(inst_id inst) -> result<operand>;
     // A closure's value: its environment, built here or known at compile time
     [[nodiscard]] auto closure_value(inst_id inst) -> result<operand>;
-    // The value a capture slot the body reads elsewhere holds in `captures`
-    [[nodiscard]] auto capture_placeholder() -> ip::index;
     // A closure's environment built from what it stores
     [[nodiscard]] auto build_environment(const closure_env& env, gsl::span<const gir::value> stored)
         -> gir::value;

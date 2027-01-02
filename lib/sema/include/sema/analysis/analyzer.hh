@@ -209,6 +209,8 @@ class analyzer {
         const auto restore_depth{gsl::finally([&] { comptime_depth_ = depth; })};
         const auto outer_scratch{std::exchange(scratch_, true)};
         const auto restore_scratch{gsl::finally([&] { scratch_ = outer_scratch; })};
+        const auto outer_targets{std::exchange(scratch_targets_, targets_.size())};
+        const auto restore_targets{gsl::finally([&] { scratch_targets_ = outer_targets; })};
         gir_fn_.emplace(scratch);
         builder_.set_insert_point(scratch, scratch.add_segment());
         return work();
@@ -287,6 +289,8 @@ class analyzer {
     auto bind(inst_id param, operand value) -> void;
     // Analyzes one instruction of a signature body that isn't a parameter
     [[nodiscard]] auto prepare(inst_id inst) -> result<void>;
+    // Analyzes what an `impl` bound of `func` still lacks, reporting why it can't be read
+    [[nodiscard]] auto prepare_bound(inst_id func, ref bound) -> result<void>;
     // The operand a signature's instruction produced
     [[nodiscard]] auto value_of(ref r, const source& src) -> result<operand>;
     // Analyzes what follows as declared in `n`'s namespace, reading its captures
@@ -537,6 +541,13 @@ class analyzer {
         stdx::option<ip::index> payload;
     };
 
+    // What an arm that never runs started from, for dropping its value errors
+    struct skipped_arm {
+        compilation::report_mark              reports;
+        usize                                 segments;
+        ankerl::unordered_dense::set<inst_id> failed;
+    };
+
     // The `Flow` that `branch` returned, spilled, and whether it breaks
     struct flow_result {
         gir::value slot;
@@ -691,8 +702,6 @@ class analyzer {
     [[nodiscard]] auto analyze_closure(inst_id inst) -> result<operand>;
     // What a function this analyzer declares sees of the type around it
     [[nodiscard]] auto member_context_here() -> member_context;
-    // Whether the declaration's value is a closure of `func`, which declares it instead
-    [[nodiscard]] auto closure_declares(inst_id func) const -> bool;
     // A literal after the first in one module-level declaration, as a function of its own
     [[nodiscard]] auto declare_further_literal(inst_id func, member_context member)
         -> result<operand>;
@@ -1397,6 +1406,9 @@ class analyzer {
     [[nodiscard]] auto analyze_unreachable(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_block_comptime(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr_comptime(inst_id inst) -> result<operand>;
+    [[nodiscard]] auto enter_skipped_arm() const -> skipped_arm;
+    // Drops a skipped arm's value errors, if any, and ends the segments it opened
+    auto drop_skipped_errors(skipped_arm before) -> bool;
     // What a compile-time loop gave, or with its `body` only indexed, where a check can't run it
     [[nodiscard]] auto index_unless_run(result<operand> ran, gsl::span<const inst_id> body)
         -> result<operand>;
@@ -1476,12 +1488,19 @@ class analyzer {
     // Moves the arm's merge jump from its first segment to the conversion's end if branched
     auto               shift_merge_jump(gir::segment_id arm) -> void;
     [[nodiscard]] auto target_of(ref r) -> target&;
+    // Whether `t` is outside the function no one emits, whose segments nothing there can reach
+    [[nodiscard]] auto leaves_scratch(const target& t) const -> bool;
     // Whether `r` is a loop being unrolled at runtime, which its jumps leave per iteration
     [[nodiscard]] auto unrolls(ref r) const -> bool;
     auto               arrive(target& t, const operand& value, const source& src) -> void;
     [[nodiscard]] auto condition(const operand& op, const source& src) -> result<gir::value>;
     [[nodiscard]] auto void_value() -> operand;
 
+    // Calls the instance of `g` that `binding` makes with `args`
+    [[nodiscard]] auto call_bound(generic_fn&           g,
+                                  std::vector<call_arg> args,
+                                  generic_binding       binding,
+                                  const bound_call&     how) -> result<operand>;
     // A call whose `mut?` result takes the mutability its `mut?` argument has
     [[nodiscard]] auto call_following_poly(instance&            target,
                                            std::vector<operand> values,
@@ -2011,6 +2030,8 @@ class analyzer {
     bool unevaluated_{false};
     // Analyzing into a function nothing keeps, whose slots no binding may remember
     bool scratch_{false};
+    // How many of the targets are around that function
+    usize scratch_targets_{0};
     // The rounded values each float match's arms have taken so far, innermost match last
     std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
     // What the arm that each `if comptime` picked gives

@@ -4,6 +4,8 @@
 #include <fmt/format.h>
 
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -234,6 +236,31 @@ TEST_CASE("a labeled block breaking untyped literals takes the type of its sibli
               fmt::format("{}\npub const main = fn(): i32 {{ return t(); }};", defs)) == 35);
     CHECK(helpers::compile_and_run(fmt::format(
               "{}\npub const main = fn(): i32 {{ return comptime t(); }};", defs)) == 35);
+}
+
+TEST_CASE("A labeled block's end is reached as well as its breaks") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let mut y: i32 = 0;
+            a: { if (y == 0) { break :a; } y = 50; }
+            b: { if (y == 1) { break :b; } y += 7; }
+            let mut i: i32 = 0;
+            while (i < 3) {
+                c: { if (i == 1) { break :c; } y += 1; }
+                i += 1;
+            }
+            return y;
+        };
+    )") == 9);
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            let mut y: i32 = 0;
+            y += 1;
+            let x: i32 = a: { if (y == 1) { break :a 5; } };
+            return x;
+        };
+    )",
+                          sema::error::NO_PEER_TYPE));
 }
 
 } // namespace ghoti::tests

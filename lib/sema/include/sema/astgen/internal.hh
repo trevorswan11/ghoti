@@ -62,6 +62,8 @@ struct binding {
     bool is_own_type{false};
     // A method called on a value, which a local's name may hide
     bool takes_self{false};
+    // A method's receiver, which a method of a type declared inside hides with its own
+    bool is_receiver{false};
     // Whether its scope may have to drop it, which what it was declared with can rule out
     bool drops{true};
 };
@@ -461,7 +463,9 @@ class generator {
     auto               declare_member(std::string_view name, source_location at, binding b) -> bool;
     auto               announce_later(const std::vector<ast::stmt_handle>& statements) -> void;
     [[nodiscard]] auto lookup(std::string_view name) -> lookup_result;
-    [[nodiscard]] auto shadowed(std::string_view name) const -> stdx::option<source_location>;
+    // Where the name was declared that `name` would hide, if it may not
+    [[nodiscard]] auto shadowed(std::string_view name, bool by_receiver = false) const
+        -> stdx::option<source_location>;
     [[nodiscard]] auto next_seq() noexcept -> u64 { return ++seq_; }
     [[nodiscard]] auto visible(const binding& b) const noexcept -> bool;
     // A captured name as the innermost boundary sees it, adding the slots it needs on the way

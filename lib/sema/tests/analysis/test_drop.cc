@@ -1,3 +1,5 @@
+#include <chrono>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -46,6 +48,20 @@ auto rejects(std::string_view body, error code, usize line, usize column) -> voi
 }
 
 } // namespace
+
+TEST_CASE("A large table takes no longer beside a type with something to drop") {
+    std::string table{"pub const table = [_][4]u64{\n"};
+    for (usize row{0}; row < 25'000; ++row) { table += "    [_]u64{1, 2, 3, 4},\n"; }
+    table += "};\n";
+
+    const auto time{[&](std::string_view before) {
+        const auto start{std::chrono::steady_clock::now()};
+        helpers::expect_accepted(fmt::format("{}{}", before, table));
+        return std::chrono::steady_clock::now() - start;
+    }};
+    const auto alone{time("")};
+    CHECK(time(PRELUDE) < alone * 4);
+}
 
 TEST_CASE("A type with something to drop is move-only") {
     rejects("pub const run = fn(): i32 {\n    let a = open(1);\n    let b = a;\n"

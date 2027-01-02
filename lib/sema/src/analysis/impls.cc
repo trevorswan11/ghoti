@@ -107,6 +107,9 @@ struct impl_shape {
     });
 }
 
+// How many impls may each depend on the next, through an interface they name or a `where` clause
+constexpr usize MAX_APPLYING_DEPTH{128};
+
 constexpr std::string_view REFERENCE_TARGET{
     "An impl can't target a reference: references are transparent, so the impl for `T` already "
     "covers `&T`"};
@@ -1481,7 +1484,15 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         matched.order.emplace_back(found.raw());
     }
 
-    // A derive brings along every interface its interface requires
+    // A derive brings along every interface its interface requires, but nothing gives a `!I`
+    const auto bring_along{
+        [&](nominal& iface, std::vector<gsl::not_null<types::type*>>& required) -> void {
+            for (const auto& more : comp::conformance{c_}.requirements_for(iface, target)) {
+                if (types::negated_interface(*more.type)) { continue; }
+                const gsl::not_null next{&types::bound_interface(*more.type)};
+                if (!std::ranges::contains(required, next)) { required.emplace_back(next); }
+            }
+        }};
     for (usize i{0}; i < matched.among + own.size(); ++i) {
         const auto& entry{entry_at(i)};
         if (!c_.derived_matches_.contains(impl_key{.entry = &entry, .target = &target})) {
@@ -1490,19 +1501,10 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         const auto iface{TRY(impl_interface(entry, {}, target))};
         if (!iface) { continue; }
         std::vector<gsl::not_null<types::type*>> required;
-        if (const auto n{c_.nominal_of(*iface)}) {
-            for (const auto& more : comp::conformance{c_}.requirements_for(*n, target)) {
-                required.emplace_back(&types::bound_interface(*more.type));
-            }
-        }
+        if (const auto n{c_.nominal_of(*iface)}) { bring_along(*n, required); }
         for (usize k{0}; k < required.size(); ++k) {
             auto& wanted{*required[k]};
-            if (const auto n{c_.nominal_of(wanted)}) {
-                for (const auto& more : comp::conformance{c_}.requirements_for(*n, target)) {
-                    const gsl::not_null next{&types::bound_interface(*more.type)};
-                    if (!std::ranges::contains(required, next)) { required.emplace_back(next); }
-                }
-            }
+            if (const auto n{c_.nominal_of(wanted)}) { bring_along(*n, required); }
             group_of(wanted).derives.emplace_back(&entry);
         }
     }
@@ -1542,20 +1544,12 @@ auto comp::impls::own_derives(types::type& target)
 
 auto comp::impls::settle_impls(types::type& target, impl_group& group)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    const auto check{[&](gsl::span<const gsl::not_null<impl_instance*>> found) {
-        const auto before{c_.diagnostics_.size()};
-        comp::conformance{c_}.check_impls(target, group.interface, found);
-        if (c_.speculating() && c_.diagnostics_.size() != before) {
-            c_.failed_checks_.emplace_back<impl_group_key>(
-                {.target = &target, .interface = group.interface});
-        }
-    }};
     if (group.settled) {
         const impl_group_key key{.target = &target, .interface = group.interface};
         if (!c_.dropped_checks_.empty() && c_.dropped_checks_.erase(key) != 0) {
             auto found{group.held};
             if (group.denied) { found.emplace_back(group.denied.get()); }
-            check(found);
+            check_held(target, group.interface, found);
         }
         return group.held;
     }
@@ -1618,11 +1612,21 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
     if (denied) { held.clear(); }
     if (nested) { return held; }
 
-    if (!found.empty()) { check(found); }
+    if (!found.empty()) { check_held(target, group.interface, found); }
     group.held    = held;
     group.denied  = denied;
     group.settled = true;
     return held;
+}
+
+auto comp::impls::check_held(types::type&                                   target,
+                             stdx::option<types::type&>                     iface,
+                             gsl::span<const gsl::not_null<impl_instance*>> held) -> void {
+    const auto before{c_.diagnostics_.size()};
+    comp::conformance{c_}.check_impls(target, iface, held);
+    if (c_.speculating() && c_.diagnostics_.size() != before) {
+        c_.failed_checks_.emplace_back<impl_group_key>({.target = &target, .interface = iface});
+    }
 }
 
 auto comp::impls::yield_to_own(types::type&                                target,
@@ -1783,7 +1787,9 @@ auto comp::impls::interface_bound_impl(types::type& target, types::type& iface)
         const bool beaten{std::ranges::any_of(found, [&](const auto other) {
             return other != applied && c_.more_specific(*other->entry, *applied->entry);
         })};
-        if (!beaten) { return stdx::option<impl_instance&>{*applied}; }
+        if (beaten) { continue; }
+        check_held(target, iface, {&applied, 1});
+        return stdx::option<impl_instance&>{*applied};
     }
     return stdx::option<impl_instance&>{};
 }
@@ -2592,10 +2598,23 @@ auto comp::impls::match_impl(const impl_entry&          entry,
     // Evaluating the impl's target may ask for this type's impls again, as `impl C.N` looking
     // inside `C`, which doesn't count the impl still being matched
     c_.impl_matches_.emplace(key, stdx::none);
+    const auto matched{match_anew(entry, target, wanted)};
+    if (!matched && c_.drops_errors()) { c_.impl_matches_.erase(key); }
+    return matched;
+}
+
+auto comp::impls::match_anew(const impl_entry&          entry,
+                             types::type&               target,
+                             stdx::option<types::type&> wanted)
+    -> result<stdx::option<impl_instance&>> {
+    const impl_key key{
+        .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
     c_.matching_targets_.emplace_back(&target);
     const auto matched{gsl::finally([&] { c_.matching_targets_.pop_back(); })};
     const auto params{TRY(impl_params_for(entry, target, wanted))};
     if (!params) { return stdx::option<impl_instance&>{}; }
+    TRY(begin_applying(entry));
+    const auto named{gsl::finally([&] { end_applying(); })};
 
     // A derive written for this target brings its requirements along, whatever its fields hold
     if (is_derived(entry) && !entry.derived_as) { c_.derived_matches_.insert(key); }
@@ -2621,6 +2640,24 @@ auto comp::impls::match_impl(const impl_entry&          entry,
     return stdx::option<impl_instance&>{applied};
 }
 
+auto comp::impls::begin_applying(const impl_entry& entry) -> result<void> {
+    // Once too deep, each impl on the way back gives up as well, where it would try the next
+    c_.applying_overflowed_ |= c_.applying_depth_ >= MAX_APPLYING_DEPTH;
+    if (c_.applying_overflowed_) {
+        return c_.report(*entry.owner,
+                         entry.owner->uir->src_of(entry.inst),
+                         sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                         "Whether this impl applies to a type depends on the impls of another, "
+                         "whose own depend on those of the next, without end");
+    }
+    ++c_.applying_depth_;
+    return {};
+}
+
+auto comp::impls::end_applying() -> void {
+    if (--c_.applying_depth_ == 0) { c_.applying_overflowed_ = false; }
+}
+
 auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> wanted)
     -> result<bool> {
     const auto&    entry{*matched.entry};
@@ -2633,6 +2670,21 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
 
     // Its `where` clause may ask for this type's impls again, which don't count it until it holds
     c_.impl_instances_.emplace(key, stdx::none);
+    const auto holds{decide_holds(matched)};
+    if (!holds) {
+        // An error that is dropped leaves nothing decided, so the next to ask asks anew
+        if (c_.drops_errors()) { c_.impl_instances_.erase(key); }
+        return holds;
+    }
+    if (!*holds) { return false; }
+    c_.impl_instances_.insert_or_assign(key, matched);
+    if (c_.opts_.index) { note_applied_impl(entry, target); }
+    return true;
+}
+
+auto comp::impls::decide_holds(impl_instance& matched) -> result<bool> {
+    const auto& entry{*matched.entry};
+    auto&       target{*matched.target};
 
     // An instance the impl's `where` clause doesn't hold for isn't given the impl
     if (const auto wheres{impl_where(*entry.owner->uir, entry.inst)}; !wheres.empty()) {
@@ -2644,7 +2696,9 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
             return false;
         }
 
-        analyzer a{c_, *entry.owner};
+        TRY(begin_applying(entry));
+        const auto asked{gsl::finally([&] { end_applying(); })};
+        analyzer   a{c_, *entry.owner};
         enter_impl(matched, a);
         if (const auto failed{TRY(where{a}.failed_where_item(wheres))}) {
             // Which types an impl covers is no call's mistake
@@ -2671,8 +2725,6 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
     if (!matched.params.empty() && !c_.checking_bounds()) {
         comp::bounded_bodies{c_}.note_bounded_impl(entry);
     }
-    c_.impl_instances_.insert_or_assign(key, matched);
-    if (c_.opts_.index) { note_applied_impl(entry, target); }
     return true;
 }
 
@@ -3251,6 +3303,10 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
         fn.skip_body().skip_body().skip_body().skip_u32();
         if ((fn.u32_field() & flags::BODYLESS) != 0) { return stdx::option<operand>{}; }
 
+        // Its body's types count how long a chain of types made by one another they end
+        const auto  on{c_.nominal_of(*applied.target)};
+        const usize depth{on ? on->made_depth + 1 : 0};
+
         // A plain impl's default is named in the impl's scope, like the methods it writes out
         auto member{impl_context(applied)};
         member.captures      = std::move(read.captures);
@@ -3268,8 +3324,9 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
         const auto owner_decl{iface->declaring_decl.value_or(m.root_namespace().decls.front())};
         const auto value{TRY(c_.declare_function(u, owner_decl, *func, member))};
         // Messages name the method, not the declaration it is reported under
-        if (const auto made{value.as_opt<function_ref>()}; made && made->fn->source_name.empty()) {
-            made->fn->source_name = method;
+        if (const auto made{value.as_opt<function_ref>()}) {
+            if (made->fn->source_name.empty()) { made->fn->source_name = method; }
+            if (!made->fn->sealed) { made->fn->made_depth = depth; }
         }
         if (applied.sealed) {
             c_.sealed_defaults_.emplace(std::pair{&applied, i}, value);
@@ -3285,14 +3342,7 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
 auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
     // First, since a capture known only at runtime is what stops a `const` one being compile time
     const auto declared{TRY(a_.analyze_nominal_decl(inst, types::type_kind::INTERFACE))};
-    if (!a_.is_comptime()) {
-        return a_.comp_.report(a_.u_,
-                               a_.src_of(inst),
-                               sema::error::TYPE_USED_AS_VALUE,
-                               "An interface is a type, so it is declared with `const`");
-    }
-
-    auto& n{*a_.comp_.nominal_of(a_.comp_.constants().type_at(declared.as<ip::index>()))};
+    auto&      n{*a_.comp_.nominal_of(a_.comp_.constants().type_at(declared.as<ip::index>()))};
 
     // Only a `dyn`'s name reads the payload, so it lists only the associated items' names
     if (n.state == nominal_state::DECLARED) {
@@ -3327,6 +3377,12 @@ auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
 
     n.state = nominal_state::RESOLVED;
     if (!n.declaring_decl) { n.declaring_decl = a_.declaring_; }
+    if (!a_.is_comptime()) {
+        return a_.comp_.report(a_.u_,
+                               a_.src_of(inst),
+                               sema::error::TYPE_USED_AS_VALUE,
+                               "An interface is a type, so it is declared with `const`");
+    }
     return a_.interned_type(*n.type);
 }
 

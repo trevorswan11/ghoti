@@ -3,17 +3,20 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
 
@@ -110,6 +113,66 @@ TEST_CASE("document_store finds references in a file that imports the queried de
     CHECK(refs[0].path == std::filesystem::weakly_canonical(main_path));
     CHECK(refs[0].span.start.line == 1);
     CHECK(refs[0].span.start.column == 21);
+}
+
+TEST_CASE("document_store finds references in generic code that nothing instantiates") {
+    lsp::document_store         store{std::cerr};
+    const std::filesystem::path types_path{"test_ds_unread_types.gh"};
+    const std::filesystem::path user_path{"test_ds_unread_user.gh"};
+    CHECK(!store.update(types_path, "pub const T = struct { x: i32 };\n").empty());
+    CHECK(!store
+               .update(user_path,
+                       "import \"test_ds_unread_types.gh\" as types;\n"
+                       "const J = interface { const j = fn(&self, w: i32): i32; };\n"
+                       "const made = fn(comptime U: type, v: types.T): i32 {\n"
+                       "    let w: types.T = v;\n"
+                       "    return w.x;\n"
+                       "};\n"
+                       "const Ctor = fn(comptime U: type): type {\n"
+                       "    return struct { y: types.T, const go = fn(&self): i32 { return "
+                       "self.y.x; }; };\n"
+                       "};\n"
+                       "impl(comptime U: type) J for Ctor(U) {\n"
+                       "    const j = fn(&self, w: i32): i32 { let t: types.T = .{ .x = w }; "
+                       "return t.x; };\n"
+                       "}\n")
+               .empty());
+
+    const auto types{UNWRAP(store.analyze(types_path))};
+    const auto lines_using{[&](source_location declared) {
+        const auto         found{UNWRAP(lsp::definition_location_at(*types, declared))};
+        std::vector<usize> lines;
+        for (const auto& use : lsp::find_references(store.manager(), found)) {
+            lines.emplace_back(use.span.start.line);
+        }
+        return lines;
+    }};
+    CHECK(lines_using({0, 10}) == std::vector<usize>{2, 3, 7, 10});
+    CHECK(lines_using({0, 23}) == std::vector<usize>{4, 7, 10});
+}
+
+TEST_CASE("document_store follows what an unread call returns, unless that is the call itself") {
+    lsp::document_store         store{std::cerr};
+    const std::filesystem::path path{"test_ds_unread_call.gh"};
+    CHECK(!store
+               .update(path,
+                       "const f = fn(comptime n: usize): f(n) { return .x; };\n"
+                       "const @\"type\" = struct { x: i32 };\n"
+                       "const make = fn(): @\"type\" { let x: i32 = 0; return .{ .x = x }; };\n"
+                       "const unused = fn(comptime U: type): i32 { return make().x; };\n")
+               .empty());
+
+    const auto module{UNWRAP(store.analyze(path))};
+    const auto lines_using{[&](source_location declared) {
+        const auto         found{UNWRAP(lsp::definition_location_at(*module, declared))};
+        std::vector<usize> lines;
+        for (const auto& use : lsp::find_references(store.manager(), found)) {
+            lines.emplace_back(use.span.start.line);
+        }
+        return lines;
+    }};
+    CHECK(lines_using({1, 25}) == std::vector<usize>{2, 3});
+    CHECK(lines_using({2, 33}) == std::vector<usize>{2});
 }
 
 TEST_CASE("document_store resolves a test's subject to the declaration it names") {

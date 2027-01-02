@@ -561,6 +561,53 @@ TEST_CASE("A parameter's type that calls its own function without end says so") 
                           sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
 }
 
+TEST_CASE("An impl that depends on the impls of ever larger types says so") {
+    // Through the interface it names, and through its `where` clause
+    const std::string_view impl{GENERATE(
+        "impl(T: type) Wrap(T).I for T { pub const get = fn(&self): i32 { return 1; }; }",
+        "impl(T: type) (Wrap(T).nope) for T { pub const get = fn(&self): i32 { return 1; }; }",
+        "impl(T: type) Get for T where Wrap(T): Get { "
+        "pub const get = fn(&self): i32 { return 1; }; }")};
+    CAPTURE(impl);
+    CHECK(helpers::raised(fmt::format(R"(
+const Get = interface {{ const get = fn(&self): i32; }};
+const Wrap = fn(comptime T: type): type {{
+    return struct {{
+        x: T,
+        pub const I = interface {{ const get = fn(&self): i32; }};
+    }};
+}};
+{}
+pub const f = fn(a: i32): i32 {{ return a.get(); }};
+)",
+                                      impl),
+                          sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+}
+
+TEST_CASE("An impl may depend on itself for the types its target is made of") {
+    CHECK(helpers::compile_and_run(R"(
+const Box = fn(comptime T: type): type { return struct { x: T }; };
+const Get = fn(comptime T: type): type {
+    return interface {
+        const Out: type;
+        const get = fn(&self): T;
+    };
+};
+impl Get(i32) for i32 {
+    const Out = i32;
+    pub const get = fn(&self): i32 { return *self; };
+}
+impl(T: type) Get(T.Out) for Box(T) {
+    const Out = T.Out;
+    pub const get = fn(&self): T.Out { return self.x.get(); };
+}
+pub const main = fn(): i32 {
+    let a: Box(Box(Box(i32))) = .{ .x = .{ .x = .{ .x = 7 } } };
+    return a.get();
+};
+)") == 7);
+}
+
 TEST_CASE("A bound that starts with a string literal is read like any other") {
     CHECK(helpers::raised("const w = fn(x: impl \"x\".Into(u64)): u64 { return x; };\n"
                           "pub const g = w(5u64);\n",
@@ -583,6 +630,25 @@ TEST_CASE("A type passed on through a run-time pack isn't known") {
                           "xs.len; return 1; }(rest...); };\n"
                           "pub const main = fn(): i32 { return outer(i32); };\n",
                           sema::error::COMPILE_TIME_ONLY_VALUE));
+}
+
+TEST_CASE("A bound that names something missing in a module is reported, not read again") {
+    const auto bound{GENERATE(as<std::string_view>{}, "m.Gone(Item = i32)", "m.Gone")};
+    CAPTURE(bound);
+    CHECK(
+        helpers::raised(fmt::format("import \"m.gh\" as m;\n"
+                                    "const total = fn(it: impl {}): i32 {{ _ = it; return 0; }};\n"
+                                    "pub const main = fn(): i32 {{ return total(0); }};\n",
+                                    bound),
+                        sema::error::UNDECLARED_IDENTIFIER,
+                        {{.path = "m.gh", .source = "pub const N = 1;\n"}}));
+}
+
+TEST_CASE("A constructor given a type in a pack keeps it apart from a value") {
+    CHECK(helpers::raised("const Make = (fn(xs...): auto {})(interface {});\n"
+                          "const S = struct {};\n"
+                          "impl Make for S {}\n",
+                          sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

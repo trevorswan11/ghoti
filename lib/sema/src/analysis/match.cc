@@ -3110,10 +3110,12 @@ auto match::emit_match(inst_id                                inst,
         bind_slots(m, a);
         TRY(note_taken(inst, a, rows, tested));
         const auto end_subjects{gsl::finally([&] { a_.subject_scopes_.pop_back(); })};
+        auto       before{a_.enter_skipped_arm()};
         // An arm a known subject never reaches keeps its type errors but runs no checks
         a_.untaken_ += ruled_out[a] ? 1 : 0;
         auto analyzed{a_.analyze_body(arms[a].body)};
         a_.untaken_ -= ruled_out[a] ? 1 : 0;
+        if (ruled_out[a] && a_.drop_skipped_errors(std::move(before))) { continue; }
         const auto out{TRY(std::move(analyzed))};
         if (a_.terminated()) { continue; }
 

@@ -290,6 +290,8 @@ auto default_args::run_helper() -> result<void> {
 
 auto comp::default_args::helper_for(instance& target, usize given, const unit& u, const source& src)
     -> result<stdx::option<instance&>> {
+    // An `extern` function has no defaults
+    if (target.is_extern()) { return stdx::option<instance&>{}; }
     const auto params{params_of(target)};
     if (given >= params.size() || !fills_defaults(*target.owner->uir, target.func, given)) {
         return stdx::option<instance&>{};
