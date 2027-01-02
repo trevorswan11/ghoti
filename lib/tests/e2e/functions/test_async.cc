@@ -503,6 +503,26 @@ TEST_CASE("an async fn that awaits itself is an error, since its frame would hol
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("an async fn may await itself through memory its frame's size is asked for") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        @[align(16)] let mut heap: [4096]u8 = undefined;
+        let mut used: usize = 0;
+        const place = fn(value: auto): ^mut @TypeOf(value) {
+            const T = @TypeOf(value);
+            let at = @ptrCast(^mut T, @alignCast(^align(16) mut u8, ^mut heap[used]));
+            used += (@sizeOf(T) + 15) / 16 * 16;
+            *at = move value;
+            return at;
+        };
+        const depth = async fn(n: i32): i32 {
+            if (n == 0) return 0;
+            let inner: &mut dyn builtin.Future(Output = i32) = @refFromPtr(place(depth(n - 1)));
+            return inner.await + 1;
+        };
+        pub const main = fn(): i32 { return run(depth(5)); };
+    )")) == 5);
+}
+
 TEST_CASE("`@TypeOf` asks an async body's operand for its type alone") {
     CHECK(helpers::compile_and_run(with_runtime(R"(
         const twice = async fn(x: i32): i32 { return x * 2; };

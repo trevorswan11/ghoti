@@ -47,6 +47,7 @@
 #include "support/diagnostic.hh"
 #include "target/info.hh"
 #include "types/conversions.hh"
+#include "types/held.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
@@ -68,26 +69,14 @@ namespace {
 
 // Whether `type` holds `frame` by value, so a frame laid out with it would contain itself
 [[nodiscard]] auto holds_frame(const types::type& type, const types::type& frame) -> bool {
-    if (&type == &frame) { return true; }
-    if (const auto settled{type.get_data().as_opt<types::frame_t>()}) {
-        const auto layout{settled->storage->layout};
-        return layout && holds_frame(*layout, frame);
-    }
-    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
-        for (usize i{0}; i < st->fields.size(); ++i) {
-            if (holds_frame(st->type_at(i), frame)) { return true; }
-        }
-        return false;
-    }
-    if (const auto un{type.get_data().as_opt<types::union_t>()}) {
-        return std::ranges::any_of(un->fields, [&](const stdx::option<types::type&>& field) {
-            return field && holds_frame(*field, frame);
+    return types::any_held(
+        type,
+        [&](const types::type& at) { return &at == &frame; },
+        [](const types::type& at, const auto& each) {
+            const auto held{at.get_data().as_opt<types::frame_t>()};
+            if (!held) { return types::each_stored(at, each); }
+            if (const auto layout{held->storage->layout}) { each(*layout); }
         });
-    }
-    if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        return holds_frame(arr->underlying, frame);
-    }
-    return false;
 }
 
 // Whether `type` and every frame it holds can be laid out, settling each on demand
@@ -111,6 +100,11 @@ namespace {
     }
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         return measurable(arr->underlying, seen);
+    }
+    if (const auto closure{type.get_data().as_opt<types::closure_t>()}) {
+        return std::ranges::all_of(closure->captures, [&](const types::closure_capture& capture) {
+            return measurable(*capture.storage_type, seen);
+        });
     }
     // One whose declaration failed has no fields to measure
     const auto kind{type.get_kind()};

@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -414,6 +415,69 @@ TEST_CASE("A long chain of generators in each other's frames is measured once ea
               "    return s;\n"
               "};\n";
     CHECK(helpers::compile_and_run(source) == 1);
+}
+
+TEST_CASE("A generator or future that measures its own frame is an error") {
+    constexpr std::string_view MAIN{"pub const main = fn(): i32 { let g = ones(); return 1; };"};
+    const auto                 body{GENERATE(
+        "const ones = gen fn(): i32 { yield @intCast(i32, @sizeOf(@TypeOf(ones()))); };",
+        "const ones = async fn(): i32 { return @intCast(i32, @alignOf(@TypeOf(ones()))); };",
+        "const ones = gen fn(): i32 {"
+        "    const P = struct { a: @TypeOf(ones()), b: u8 };"
+        "    yield @intCast(i32, @offsetOf(P, \"b\"));"
+        "};",
+        "const ones = gen fn(): i32 { yield @intCast(i32, @sizeOf(@TypeOf(other()))); };"
+        "const other = gen fn(): i32 { yield @intCast(i32, @sizeOf(@TypeOf(ones()))); };")};
+    CAPTURE(body);
+    CHECK(helpers::raised(fmt::format("{}\n{}", body, MAIN), sema::error::CYCLIC_DEPENDENCY));
+}
+
+TEST_CASE("A generator whose closure keeps one of its own is an error") {
+    CHECK(helpers::raised(R"(
+        const ones = gen fn(): i32 {
+            let g = ones();
+            let f = fn(): i32 |move g| { _ = &g; return 1; };
+            yield 1;
+            yield f();
+        };
+        pub const main = fn(): i32 { let g = ones(); return 1; };
+    )",
+                          sema::error::TYPE_MISMATCH));
+
+    SECTION("one of another function is kept") {
+        CHECK(helpers::compile_and_run(R"(
+            const other = gen fn(): i32 { yield 7; };
+            const ones = gen fn(): i32 {
+                let g = other();
+                let f = fn(): i32 |move mut g| { return g.next().unwrap(); };
+                yield 1;
+                yield f();
+            };
+            pub const main = fn(): i32 {
+                let mut s: i32 = 0;
+                for (ones()) |v| { s = s * 10 + v; }
+                return s;
+            };
+        )") == 17);
+    }
+}
+
+TEST_CASE("A generator may name its own type where nothing in its body needs the size") {
+    CHECK(helpers::compile_and_run(R"(
+        const size = fn(comptime T: type): usize { return @sizeOf(T); };
+        const ones = gen fn(): i32 {
+            const P = struct { a: @TypeOf(ones()), b: u8 };
+            const at: builtin.Option(^mut @TypeOf(ones())) = .none;
+            yield if (at) |_| 1 else 2;
+            yield @typeInfo(P).struct.fields.len;
+            yield if (size(@TypeOf(ones())) > 0) 3 else 4;
+        };
+        pub const main = fn(): i32 {
+            let mut s: i32 = 0;
+            for (ones()) |v| { s = s * 10 + v; }
+            return if (s == 223) 7 else 8;
+        };
+    )") == 7);
 }
 
 } // namespace ghoti::tests
