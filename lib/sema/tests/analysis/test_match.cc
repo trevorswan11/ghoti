@@ -496,6 +496,20 @@ TEST_CASE("A match pattern can't be an undefined value") {
     CHECK(found.errors[0].get_error() == sema::error::ILLEGAL_MATCH_PATTERN);
 }
 
+TEST_CASE("A nested pattern AstGen rejected gives no second error from Sema") {
+    // Only a probe goes on to Sema after an error from AstGen
+    const auto* pattern{GENERATE("comptime _, true", "0, comptime _", "_..5, true")};
+    CAPTURE(pattern);
+    helpers::expect_accepted(fmt::format(R"(comptime {{
+    const found = @compileErrors({{
+        let t: struct {{ u8, bool }} = .{{ 1, true }};
+        _ = match (t) {{ .{{ {} }} => 1, _ => 0 }};
+    }});
+    @assert(found.len == 1 and found[0] == .illegal_match_pattern);
+}})",
+                                         pattern));
+}
+
 TEST_CASE("A bounded body may match against values only its instances know") {
     helpers::expect_accepted(R"(
         const Named = interface { pub const name = fn(&self): u8; };
