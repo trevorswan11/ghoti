@@ -1239,7 +1239,7 @@ auto iteration::run_for(inst_id                  inst,
                 continue;
             }
 
-            TRY(bound_by(view->len));
+            TRY(bound_by(static_cast<usize>(view->len)));
             sources.emplace_back<source_values>({
                 .start      = stdx::none,
                 .descending = false,
@@ -1287,7 +1287,7 @@ auto iteration::run_for(inst_id                  inst,
 
         // A view of compile-time memory iterates the elements it reaches
         if (const auto view{TRY(a_.view_of(given, src))}) {
-            TRY(bound_by(view->len));
+            TRY(bound_by(static_cast<usize>(view->len)));
             sources.emplace_back<source_values>({
                 .start      = stdx::none,
                 .descending = false,
