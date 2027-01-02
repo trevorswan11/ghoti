@@ -2938,3 +2938,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a pack or a tuple couldn't be spread into a C-variadic call, as in `printf(fmt, rest...)`
 - Fixed: a C-variadic function held as a value, such as a field of type `extern fn(fmt: ^u8, ...): i32`, was refused when given extra arguments
 - A `gen fn` or `async fn` can't be C-variadic, as its body never saw the extra arguments (breaking)
+- Fixed: the 32-bit x86 builds of `ghoti` could compile nothing without `--target`, as they named their own machine `x86-...`, which LLVM does not know
+- Fixed: the 32-bit Windows build of `ghoti` could run out of addresses for its threads' stacks and crash while compiling
+- Fixed: `std.os.is_mapped` misread what 32-bit Windows told it about a page
