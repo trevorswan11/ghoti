@@ -314,26 +314,26 @@ auto calls::call_expanded(instance&             target,
                           std::vector<call_arg> values,
                           const source&         src,
                           const source&         callee_src) -> result<operand> {
-    if (!target.type->get_data().as<types::function>().is_variadic &&
-        values.size() < target.params.size()) {
+    const bool variadic{target.type->get_data().as<types::function>().is_variadic};
+    if (!variadic && values.size() < target.params.size()) {
         if (const auto helper{
                 TRY(comp::default_args{a_.comp_}.helper_for(target, values.size(), a_.u_, src))}) {
             return call_expanded(*helper, std::move(values), src, callee_src);
         }
     }
-    // A plain function's fixed parameters take the expanded values in order
-    if (values.size() != target.params.size() ||
-        target.type->get_data().as<types::function>().is_variadic) {
-        return a_.comp_.report(
-            a_.u_,
-            callee_src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", target.params.size(), values.size()));
+    // The fixed parameters take the expanded values in order, and a C-variadic tail the rest
+    if (values.size() < target.params.size() ||
+        (!variadic && values.size() != target.params.size())) {
+        return report_count(target, values.size(), false, callee_src);
     }
 
     std::vector<operand> operands;
     operands.reserve(values.size());
     for (usize i{0}; i < values.size(); ++i) {
+        if (i >= target.params.size()) {
+            operands.emplace_back(std::move(values[i].value));
+            continue;
+        }
         const use_site site{.what      = use_site::kind::ARGUMENT,
                             .arg_index = i + 1,
                             .callee    = a_.comp_.callee_name(target)};
@@ -857,29 +857,39 @@ auto calls::call_value(const gir::value&         callee,
                        const types::function&    fn,
                        gsl::span<const call_arg> args,
                        const source&             src) -> result<operand> {
-    TRY(check_value_arity(fn, args.size(), src));
-    std::vector<gir::value> values;
-    values.reserve(args.size());
-    for (usize i{0}; i < args.size(); ++i) {
-        const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
-        const auto     given{TRY(argument_beside(*fn.params[i], args[i], site, src))};
-        const auto     coerced{TRY(a_.coerce_to(given, *fn.params[i], src, site))};
-        values.emplace_back(TRY(a_.as_runtime(coerced, src)));
-    }
-    return indirect_call(callee, fn, std::move(values));
+    return call_value_with(callee, fn, args.size(), src, [&](usize i, const auto& site) {
+        if (i >= fn.params.size()) { return result<operand>{args[i].value}; }
+        return argument_beside(*fn.params[i], args[i], site, src);
+    });
 }
 
 auto calls::call_value(const gir::value&      callee,
                        const types::function& fn,
                        gsl::span<const ref>   args,
                        const source&          src) -> result<operand> {
-    TRY(check_value_arity(fn, args.size(), src));
+    return call_value_with(callee, fn, args.size(), src, [&](usize i, const auto& site) {
+        if (i >= fn.params.size()) { return a_.resolve_value(args[i], src); }
+        return argument_for(*fn.params[i], args[i], site, src);
+    });
+}
+
+template <typename Give>
+auto calls::call_value_with(const gir::value&      callee,
+                            const types::function& fn,
+                            usize                  count,
+                            const source&          src,
+                            const Give&            give) -> result<operand> {
+    TRY(check_value_arity(fn, count, src));
     std::vector<gir::value> values;
-    values.reserve(args.size());
-    for (usize i{0}; i < args.size(); ++i) {
+    values.reserve(count);
+    for (usize i{0}; i < count; ++i) {
         const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
-        const auto     given{TRY(argument_for(*fn.params[i], args[i], site, src))};
-        const auto     coerced{TRY(a_.coerce_to(given, *fn.params[i], src, site))};
+        const auto     given{TRY(give(i, site))};
+        if (i >= fn.params.size()) {
+            values.emplace_back(TRY(variadic_argument(given, src)));
+            continue;
+        }
+        const auto coerced{TRY(a_.coerce_to(given, *fn.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     return indirect_call(callee, fn, std::move(values));
@@ -887,11 +897,10 @@ auto calls::call_value(const gir::value&      callee,
 
 auto calls::check_value_arity(const types::function& fn, usize given, const source& src)
     -> result<void> {
-    if (given == fn.params.size()) { return {}; }
-    return a_.comp_.report(a_.u_,
-                           src,
-                           sema::error::ARITY_MISMATCH,
-                           fmt::format("Expected {} arguments, found {}", fn.params.size(), given));
+    const argument_count takes{
+        .least = fn.params.size(), .most = fn.params.size(), .open = fn.is_variadic};
+    if (takes.takes(given)) { return {}; }
+    return a_.comp_.report(a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(takes, given));
 }
 
 auto calls::indirect_call(const gir::value&       callee,
@@ -924,26 +933,13 @@ auto calls::call_function(instance&            target,
 
     // A C-variadic function takes any arguments after its parameters
     if (variadic && args.size() < target.params.size()) {
-        return a_.comp_.report(a_.u_,
-                               callee_src,
-                               sema::error::ARITY_MISMATCH,
-                               fmt::format("Expected at least {} arguments, found {}",
-                                           target.params.size(),
-                                           args.size()));
+        return report_count(target, args.size(), false, callee_src);
     }
 
     if (!variadic && args.size() + defaults.size() != target.params.size()) {
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
-        // One called through its type lists its receiver, which isn't counted
-        auto count{counted_arguments(target)};
-        if (hidden) { count.least = count.most; }
-        const usize receiver{target.self_modifier && !args.empty() ? 1UZ : 0UZ};
-        if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
-        return a_.comp_.report(a_.u_,
-                               callee_src,
-                               sema::error::ARITY_MISMATCH,
-                               wrong_count(count, args.size() - receiver));
+        return report_count(target, args.size(), hidden, callee_src);
     }
 
     std::vector<operand> values;
@@ -973,6 +969,19 @@ auto calls::call_function(instance&            target,
 
     a_.written_args_ = args;
     return a_.call_following_poly(target, std::move(values), src, through_member);
+}
+
+auto calls::report_count(const instance& target, usize given, bool hidden, const source& src)
+    -> stdx::err<stop> {
+    // One called through its type lists its receiver, which isn't counted
+    auto count{counted_arguments(target)};
+    // A C-variadic function's defaults are never filled in
+    const bool variadic{target.type->get_data().as<types::function>().is_variadic};
+    if (hidden || variadic) { count.least = count.most; }
+    const usize receiver{target.self_modifier && given != 0 ? 1UZ : 0UZ};
+    if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
+    return a_.comp_.report(
+        a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(count, given - receiver));
 }
 
 auto calls::literal_defaults(instance& target, usize given) -> result<std::vector<operand>> {

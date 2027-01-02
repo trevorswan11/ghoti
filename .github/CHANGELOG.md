@@ -2935,4 +2935,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a C-variadic method, a closure that captures, or a function that infers its result, as in `fn(n: i32, ...): auto`, was refused when given extra arguments, and the last crashed the compiler where it gave a global its value
 - Fixed: a compile-time `for` over a slice read every element before its first turn, so it missed what its body wrote, and took minutes over a very long array instead of stopping at its limit
 - Fixed: a `@[track_caller]` function that is C-variadic crashed the compiler when given extra arguments
+- Fixed: a pack or a tuple couldn't be spread into a C-variadic call, as in `printf(fmt, rest...)`
+- Fixed: a C-variadic function held as a value, such as a field of type `extern fn(fmt: ^u8, ...): i32`, was refused when given extra arguments
 - A `gen fn` or `async fn` can't be C-variadic, as its body never saw the extra arguments (breaking)

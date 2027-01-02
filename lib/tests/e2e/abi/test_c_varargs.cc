@@ -257,6 +257,117 @@ TEST_CASE("an interface's C-variadic method takes extra arguments, through `dyn`
                           sema::error::ARITY_MISMATCH));
 }
 
+// `sum` adds as many `i32` extras as its first argument says
+constexpr std::string_view SUM{R"(
+    const added = fn(ap: ^mut builtin.VaList, count: i32): i32 {
+        let mut total: i32 = 0;
+        for (0..count) |_| { total += @cVaArg(ap, i32); }
+        return total;
+    };
+    const sum = fn(count: i32, ...): i32 {
+        let mut list: builtin.VaList = undefined;
+        @cVaStart(^mut list);
+        defer @cVaEnd(^mut list);
+        return added(^mut list, count);
+    };
+)"};
+
+TEST_CASE("a pack or a tuple is spread into a C-variadic call") {
+    const auto with{[&](std::string_view rest) { return fmt::format("{}{}", SUM, rest); }};
+
+    SECTION("a plain function, with packs of every length") {
+        CHECK(helpers::compile_and_run(with(R"(
+            const pass = fn(count: i32, rest: auto...): i32 { return sum(count, rest...); };
+            const after = fn(rest: auto...): i32 { return sum(3, 40i32, rest...); };
+            pub const main = fn(): i32 {
+                let pair = .{ 5i32, 6i32 };
+                return pass(0) + pass(1, 1i32) + pass(3, 2i32, 3i32, 4i32) +
+                    after(7i32, 8i32) + sum(2, pair...);
+            };
+        )")) == 76);
+    }
+
+    SECTION("the spread also fills the fixed parameters") {
+        CHECK(helpers::compile_and_run(with(R"(
+            const pass = fn(all: auto...): i32 { return sum(all...); };
+            pub const main = fn(): i32 { return pass(0) + pass(2, 20i32, 22i32); };
+        )")) == 42);
+        CHECK(helpers::raised(with(R"(
+            const pass = fn(all: auto...): i32 { return sum(all...); };
+            pub const f = fn(): i32 { return pass(); };
+        )"),
+                              sema::error::ARITY_MISMATCH));
+    }
+
+    SECTION("a method, a closure and a tracked function") {
+        CHECK(helpers::compile_and_run(with(R"(
+            const Base = struct {
+                at: i32,
+                pub const plus = fn(self, count: i32, ...): i32 {
+                    let mut list: builtin.VaList = undefined;
+                    @cVaStart(^mut list);
+                    defer @cVaEnd(^mut list);
+                    return self.at + added(^mut list, count);
+                };
+            };
+            @[track_caller]
+            const tracked = fn(count: i32, ...): i32 {
+                let mut list: builtin.VaList = undefined;
+                @cVaStart(^mut list);
+                defer @cVaEnd(^mut list);
+                return if (@src().line == 40) added(^mut list, count) else 100;
+            };
+            const all = fn(rest: auto...): i32 {
+                let k: i32 = 10;
+                let closure = fn(count: i32, ...): i32 |k| {
+                    let mut list: builtin.VaList = undefined;
+                    @cVaStart(^mut list);
+                    defer @cVaEnd(^mut list);
+                    return k + added(^mut list, count);
+                };
+                let base = Base{ .at = 20 };
+                return base.plus(2, rest...) + Base.plus(base, 2, rest...) + closure(2, rest...) +
+                    tracked(2, rest...);
+            };
+            pub const main = fn(): i32 { return all(1i32, 2i32); };
+        )")) == 62);
+    }
+
+    SECTION("small values are promoted as they are when written out") {
+        CHECK(helpers::compile_and_run(R"(
+            const read = fn(n: i32, ...): i32 {
+                let mut list: builtin.VaList = undefined;
+                @cVaStart(^mut list);
+                defer @cVaEnd(^mut list);
+                let small = @cVaArg(^mut list, i32);
+                return n + small + @intFromFloat(i32, @cVaArg(^mut list, f64));
+            };
+            const pass = fn(rest: auto...): i32 { return read(1, rest...); };
+            pub const main = fn(): i32 {
+                let small: i8 = -2;
+                let real: f32 = 9.0;
+                return pass(small, real);
+            };
+        )") == 8);
+    }
+}
+
+TEST_CASE("a C-variadic function value takes extra arguments") {
+    const auto with{[&](std::string_view rest) { return fmt::format("{}{}", SUM, rest); }};
+    CHECK(helpers::compile_and_run(with(R"(
+        const Table = struct { f: extern fn(count: i32, ...): i32 };
+        const pass = fn(table: Table, rest: auto...): i32 { return table.f(2, rest...); };
+        const through = fn(f: extern fn(count: i32, ...): i32): i32 { return f(0) + f(1, 3i32); };
+        pub const main = fn(): i32 {
+            let table = Table{ .f = sum };
+            return table.f(0) + table.f(2, 4i32, 5i32) + pass(table, 6i32, 7i32) + through(sum);
+        };
+    )")) == 25);
+    CHECK(helpers::raised(
+        "pub const f = fn(g: extern fn(count: i32, ...): i32): i32 { return g(); };",
+        sema::error::ARITY_MISMATCH));
+}
+
 TEST_CASE("a generator or an async function can't be C-variadic") {
     for (const std::string_view keyword : {"gen", "async", "async gen"}) {
         CAPTURE(keyword);

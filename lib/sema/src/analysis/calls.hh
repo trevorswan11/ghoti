@@ -130,12 +130,22 @@ class calls {
                                   const types::function&    fn,
                                   gsl::span<const call_arg> args,
                                   const source&             src) -> result<operand>;
+    // Calls one with `give(i, site)` as the value of each argument
+    template <typename Give>
+    [[nodiscard]] auto call_value_with(const gir::value&      callee,
+                                       const types::function& fn,
+                                       usize                  count,
+                                       const source&          src,
+                                       const Give&            give) -> result<operand>;
     [[nodiscard]] auto check_value_arity(const types::function& fn, usize given, const source& src)
         -> result<void>;
     // The call of a function value with its arguments converted
     [[nodiscard]] auto indirect_call(const gir::value&       callee,
                                      const types::function&  fn,
                                      std::vector<gir::value> values) -> operand;
+    // Reports a call of `target` given the wrong number of arguments
+    auto report_count(const instance& target, usize given, bool hidden, const source& src)
+        -> stdx::err<stop>;
     // A call of `target`. `through_member` calls a type's function by its name: `T.f(x)`
     [[nodiscard]] auto call_function(instance&            target,
                                      gsl::span<const ref> args,
