@@ -3595,8 +3595,8 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto*       idx_val{lower_value(inst.operands[1])};
             const auto* idx_const{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx_val)};
             if (!idx_const) { return nullptr; }
-            const auto offset{gir::struct_field_offset(
-                *parent, idx_const->getZExtValue(), types_.target_layout())};
+            const auto index{static_cast<usize>(idx_const->getZExtValue())};
+            const auto offset{gir::struct_field_offset(*parent, index, types_.target_layout())};
 
             auto* field_int{builder_.CreatePtrToInt(field_ptr, types_.get_usize_ty(), "fpp.i")};
             auto* parent_int{builder_.CreateSub(field_int, usize_const(offset), "fpp.base")};
