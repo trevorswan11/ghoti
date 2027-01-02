@@ -1086,7 +1086,8 @@ fn addArtifacts(
         },
     });
     // Deeply nested (or recursively instantiated) source recurses deeply through every pass
-    ghoti.stack_size = 64 * 1024 * 1024;
+    // Every thread reserves as much, and a 32-bit process has few addresses but smaller frames
+    ghoti.stack_size = if (target.result.ptrBitWidth() == 32) 32 * 1024 * 1024 else 64 * 1024 * 1024;
     config.llvm.linkSystemFrameworks(ghoti);
     if (config.stack_traces) {
         ghoti.root_module.addObject(b.addObject(.{
