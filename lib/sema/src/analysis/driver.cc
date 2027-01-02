@@ -486,6 +486,13 @@ auto compilation::layout_settled(const types::type& type) -> bool {
             if (const auto arr{data.as_opt<types::array>()}) {
                 return std::vector<gsl::not_null<const types::type*>>{&arr->underlying};
             }
+            if (const auto closure{data.as_opt<types::closure_t>()}) {
+                std::vector<gsl::not_null<const types::type*>> stored;
+                for (const auto& capture : closure->captures) {
+                    stored.emplace_back(capture.storage_type);
+                }
+                return stored;
+            }
             const auto kind{t.get_kind()};
             // A frame is laid out once its body was split, which a failed body never is
             if (kind == types::type_kind::FRAME) {

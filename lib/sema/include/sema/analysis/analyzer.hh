@@ -319,7 +319,7 @@ class analyzer {
     // Reports a parameter's pattern where a type with a size is asked for
     [[nodiscard]] auto reject_unsized_pattern(const types::type& type, const source& src)
         -> result<void>;
-    // Whether `type` has a size once it is laid out, with all that it takes to do so resolved
+    // Whether `type` has a size once every body is analyzed, with its fields resolved
     [[nodiscard]] auto is_measurable(types::type& type, const source& src) -> result<bool>;
     // What the generic function `ctor` of the prelude gives for `of` at compile time
     [[nodiscard]] auto prelude_constant(const operand& ctor, types::type& of, const source& src)
@@ -1853,6 +1853,8 @@ class analyzer {
     [[nodiscard]] auto builtin_this(const source& src) -> result<operand>;
     // Resolves what `@sizeOf(type)` needs, reporting a layout that depends on itself
     [[nodiscard]] auto layout_ready(types::type& type, const source& src) -> result<void>;
+    // Resolves the fields of `type` and of all it holds, without needing a size yet
+    [[nodiscard]] auto fields_ready(types::type& type, const source& src) -> result<void>;
     // `op` as `target`, a pointer or slice like it at a smaller alignment, none otherwise
     [[nodiscard]] auto
     lowered_alignment(const operand& op, types::type& from, types::type& target, const source& src)

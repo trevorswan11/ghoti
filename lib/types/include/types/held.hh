@@ -24,6 +24,13 @@ template <typename Each> auto each_part(const type& t, const Each& each) -> void
     if (const auto arr{data.as_opt<types::array>()}) { each(arr->underlying); }
 }
 
+// The same with what a closure's environment stores, which is all that its size depends on
+template <typename Each> auto each_stored(const type& t, const Each& each) -> void {
+    const auto closure{t.get_data().as_opt<types::closure_t>()};
+    if (!closure) { return each_part(t, each); }
+    for (const auto& capture : closure->captures) { each(*capture.storage_type); }
+}
+
 // Whether `found` holds for `t` or a type anywhere in it, asking about each type once
 template <typename Found, typename Parts>
 [[nodiscard]] auto any_held(const type& t, const Found& found, const Parts& parts) -> bool {

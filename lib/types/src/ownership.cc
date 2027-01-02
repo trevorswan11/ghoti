@@ -174,7 +174,10 @@ auto settle_frame(type& frame, type& layout, std::vector<gsl::not_null<type*>> k
 
 auto frame_layout(const type& frame) -> stdx::option<type&> {
     auto& storage{*frame.get_data().as<types::frame_t>().storage};
-    if (!storage.layout && storage.on_demand) { std::exchange(storage.on_demand, {})(); }
+    // A body can't be split for its layout while it is analyzed
+    if (!storage.layout && storage.on_demand && !storage.analyzing) {
+        std::exchange(storage.on_demand, {})();
+    }
     return storage.layout;
 }
 

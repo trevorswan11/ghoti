@@ -862,7 +862,7 @@ auto analyzer::reject_unsized_pattern(const types::type& type, const source& src
 
 auto analyzer::is_measurable(types::type& type, const source& src) -> result<bool> {
     if (type.get_kind() == types::type_kind::OPAQUE || sized_unknown(type)) { return false; }
-    TRY(layout_ready(type, src));
+    TRY(fields_ready(type, src));
     return true;
 }
 
@@ -1055,6 +1055,27 @@ auto analyzer::runtime_tag_name(const operand& value,
 }
 
 auto analyzer::layout_ready(types::type& type, const source& src) -> result<void> {
+    TRY(fields_ready(type, src));
+    // A frame is laid out from its finished body, so nothing in the body can ask for it
+    stdx::option<const types::frame_t&> open;
+    DISCARD(types::any_held(
+        type,
+        [&](const types::type& at) {
+            const auto frame{at.get_data().as_opt<types::frame_t>()};
+            if (frame && frame->storage->analyzing && !frame->storage->layout) { open = frame; }
+            return open.has_value();
+        },
+        [](const types::type& at, const auto& each) { types::each_stored(at, each); }));
+    if (!open) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::CYCLIC_DEPENDENCY,
+                        fmt::format("the frame of '{}' has no size until its body is analyzed, "
+                                    "which this is a part of",
+                                    open->name));
+}
+
+auto analyzer::fields_ready(types::type& type, const source& src) -> result<void> {
     types::type_set seen;
     const auto      ready{[&](this const auto& self, types::type& at) -> result<void> {
         if (!seen.insert(&at).second) { return {}; }

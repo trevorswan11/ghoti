@@ -384,8 +384,7 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
     case type_kind::FRAME: {
         // A frame holds the locals that live across its suspends, known once its body is split
         const auto& frame{data.as<types::frame_t>()};
-        if (!frame.storage->layout && frame.storage->on_demand) { frame.storage->on_demand(); }
-        if (!frame.storage->layout) {
+        if (!types::frame_layout(target)) {
             return stdx::option<std::string>{std::string{"has a frame that isn't laid out yet"}};
         }
         for (const auto kept : frame.storage->kept) {
