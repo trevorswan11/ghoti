@@ -495,7 +495,7 @@ pub const SpawnError = enum : u8 {
         let no_stack = spawn(
             testing.allocator,
             fn(): void {},
-            .{ .stack_size = std.math.max_int(usize) / 4 },
+            .{ .stack_size = std.math.max_int(usize) / 2 },
         );
         if (move no_stack) |thread| {
             thread.join();

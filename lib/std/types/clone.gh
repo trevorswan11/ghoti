@@ -182,7 +182,7 @@ pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
 };
 
 /// How many allocations `nested` makes.
-@[testing] const BUILT: usize = 13;
+@[testing] const BUILT: usize = 10;
 
 /// Clones `value` through the `Clone` interface bound.
 @[testing] const duplicate = fn(comptime T: type, value: &T): Result(T, AllocError) where T: Clone {
@@ -302,6 +302,7 @@ test Clone "duplicates containers of copies" {
     const KEYS: [3][]u8 = .{ "a", "b", "c" };
     for (KEYS) |key| {
         let mut lists: std.ArrayList(std.ArrayList(u8)) = .new(allocator);
+        lists.reserve(2)?;
         for (0..2) |_| {
             let mut list: std.ArrayList(u8) = .new(allocator);
             list.extend_from_slice(key)?;

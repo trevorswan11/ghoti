@@ -176,14 +176,15 @@ test Alignment "forward, backward, check at the top of the address space" {
     testing.expect(a.check(top - 63uz))?;
     testing.expect(!a.check(top))?;
     testing.expect_equal(a.forward(top - 63uz), top - 63uz)?;
-    testing.expect_equal(a.forward(top - 127uz), top - 127uz)?; // 2^64 - 128 is already aligned
+    testing.expect_equal(a.forward(top - 127uz), top - 127uz)?; // 128 from the end is already aligned
     testing.expect_equal(a.forward(top - 126uz), top - 63uz)?;
     // 0 is aligned to everything, including the largest alignment.
-    let huge = Alignment.from_byte_units(1uz << 63);
+    let half = 1uz << (@bitSizeOf(usize) - 1);
+    let huge = Alignment.from_byte_units(half);
     testing.expect(huge.check(0uz))?;
-    testing.expect(huge.check(1uz << 63))?;
-    testing.expect(!huge.check(1uz << 62))?;
-    testing.expect(huge.backward(top) == 1uz << 63)?;
+    testing.expect(huge.check(half))?;
+    testing.expect(!huge.check(half / 2))?;
+    testing.expect(huge.backward(top) == half)?;
 }
 
 /// Returns true if `alignment` is a nonzero power of two.
@@ -198,7 +199,7 @@ test is_valid_align {
     testing.expect(!is_valid_align(3uz))?;
     testing.expect(is_valid_align(4096uz))?;
     testing.expect(!is_valid_align(4095uz))?;
-    testing.expect(is_valid_align(1uz << 63))?;
+    testing.expect(is_valid_align(1uz << (@bitSizeOf(usize) - 1)))?;
     testing.expect(is_valid_align(128u8))?;
     testing.expect(!is_valid_align(0u8))?;
     testing.expect(!is_valid_align(255u8))?;

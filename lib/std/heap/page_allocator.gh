@@ -164,7 +164,7 @@ test PageAllocator "free unmaps the allocation" {
 }
 
 test PageAllocator "oversized and overflowing requests fail cleanly" {
-    let huge = Alignment.from_byte_units(1uz << 62);
+    let huge = Alignment.from_byte_units(1uz << (@bitSizeOf(usize) - 1));
     testing.expect(
         std.heap.page_allocator.raw_alloc(16uz, huge, 0uz) == .none,
         "alignment beyond the address space",
