@@ -19,7 +19,7 @@ auto format_source(std::string_view src, u16 max_width = 100, u16 indent_spaces 
 
 auto round_trips(std::string_view src) -> void;
 
-// Checks that `src` settles, without re-parsing, to what formatting its own output settles to
-auto settles_alike(std::string_view src, u16 max_width, u16 indent_spaces = 4) -> void;
+// Checks that formatting what `src` is formatted to changes nothing
+auto stays_formatted(std::string_view src, u16 max_width, u16 indent_spaces = 4) -> void;
 
 } // namespace ghoti::tests::helpers

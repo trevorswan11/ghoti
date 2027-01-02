@@ -1,11 +1,8 @@
 #pragma once
 
-#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include <gsl/pointers>
 
 #include <stdx/arena.hh>
 #include <stdx/assert.hh>
@@ -18,23 +15,6 @@
 namespace ghoti::syntax {
 
 enum class doc_id : u32 {};
-
-// A list the source wrote, told from every other by where its trailing-comma flag is kept
-class written_list {
-  public:
-    struct hasher {
-        [[nodiscard]] auto operator()(const written_list& list) const noexcept -> usize {
-            return std::hash<const bool*>{}(list.trailing_comma_.get());
-        }
-    };
-
-    explicit written_list(const bool& trailing_comma) noexcept : trailing_comma_{&trailing_comma} {}
-
-    [[nodiscard]] auto operator==(const written_list&) const noexcept -> bool = default;
-
-  private:
-    gsl::not_null<const bool*> trailing_comma_;
-};
 
 // Wadler Doc IR
 // https://homepages.inf.ed.ac.uk/wadler/papers/prettier/prettier.pdf
@@ -60,8 +40,6 @@ struct group {
     // Fits only if the rest of its line does with nothing after it breaking, which keeps a prefix
     // on its own line rather than breaking what follows it
     bool flat_rest{false};
-    // The source's list this group lays out, whose trailing comma it writes if it breaks
-    stdx::option<written_list> written{};
 };
 
 struct line_or_space {
@@ -118,6 +96,9 @@ struct hug {
     doc_id expanded; // Active when the the first line doesn't fit
     // Printed ahead of `hugged`, and it must fit flat on that first line too: `f(a, b, .{`
     stdx::option<doc_id> head{};
+    // What a lone hug holds, which stays whole on a line of its own rather than break hugged
+    stdx::option<doc_id> item{};
+    bool whole_first{false}; // Whether it does so even when the hugged first line fits
 };
 
 } // namespace docs
@@ -170,13 +151,16 @@ class doc_manager {
     [[nodiscard]] auto text(std::string_view s) -> syntax::doc_id;
     [[nodiscard]] auto owned(const std::string& s) -> syntax::doc_id;
     [[nodiscard]] auto concat(std::vector<syntax::doc_id> parts) -> syntax::doc_id;
-    [[nodiscard]] auto group(syntax::doc_id                     child,
-                             bool                               force_break = false,
-                             bool                               hinted      = false,
-                             stdx::option<syntax::written_list> written     = {}) -> syntax::doc_id;
+    [[nodiscard]] auto group(syntax::doc_id child, bool force_break = false, bool hinted = false)
+        -> syntax::doc_id;
     // A group for a prefix, as an attribute list, that breaks before anything after it does
     [[nodiscard]] auto prefix_group(syntax::doc_id child, bool force_break) -> syntax::doc_id;
     [[nodiscard]] auto nest(syntax::doc_id child) -> syntax::doc_id;
+    // `hugged` around `item`, which `whole_first` keeps whole on a line of its own if it can
+    [[nodiscard]] auto hug_lone(syntax::doc_id item,
+                                syntax::doc_id hugged,
+                                syntax::doc_id expanded,
+                                bool           whole_first = false) -> syntax::doc_id;
     [[nodiscard]] auto hug(syntax::doc_id hugged, syntax::doc_id expanded) -> syntax::doc_id;
     // `head` then `hugged` when `head` fits flat and `hugged`'s first line fits after it
     [[nodiscard]] auto hug(syntax::doc_id head, syntax::doc_id hugged, syntax::doc_id expanded)
@@ -226,15 +210,14 @@ class doc_manager {
     // As above, but `item_trailers[i]` (a trailing line comment, or `nil()`) is placed right after
     // item `i`'s separator comma. Any non-nil trailer forces the list to break. `hinted` says the
     // only thing forcing it is the source's trailing comma
-    [[nodiscard]] auto delimited(std::string_view                   open,
-                                 std::string_view                   close,
-                                 std::vector<syntax::doc_id>        items,
-                                 std::vector<syntax::doc_id>        item_trailers,
-                                 bool                               pad,
-                                 bool                               trailing_comma,
-                                 bool                               force_break = false,
-                                 bool                               hinted      = false,
-                                 stdx::option<syntax::written_list> written = {}) -> syntax::doc_id;
+    [[nodiscard]] auto delimited(std::string_view            open,
+                                 std::string_view            close,
+                                 std::vector<syntax::doc_id> items,
+                                 std::vector<syntax::doc_id> item_trailers,
+                                 bool                        pad,
+                                 bool                        trailing_comma,
+                                 bool                        force_break = false,
+                                 bool                        hinted      = false) -> syntax::doc_id;
 
   private:
     roots_t            roots_;

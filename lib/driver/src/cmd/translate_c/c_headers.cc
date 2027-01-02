@@ -78,7 +78,7 @@ constexpr std::chrono::hours UNUSED_TRANSLATION_AGE{24 * 30};
     ghoti::arena arena;
     ast::AST     ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
-    return ast::formatter::settled(ast, source);
+    return ast::formatter::formatted(ast, source);
 }
 
 } // namespace

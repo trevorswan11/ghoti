@@ -2920,3 +2920,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti fmt` refused a file whose `// ghoti fmt: off` region ends on the line that closes what holds it, as it wrote the rest of that line twice
 - Fixed: `ghoti fmt` moved a comment to the first of several statements, fields or variants on its line, and it stays with the last
 - Fixed: find-references, rename and go-to-definition missed what generic code names through a module or a type when nothing instantiates it, which is also all of what uses a file while its braces don't match
+- `ghoti fmt` lays a file out once, where it started over after breaking a list. It no longer breaks a list when that wouldn't make the line fit, and keeps the arguments ahead of a hugged literal on its line
+- Fixed: a `///` after a `const` or `let` in a struct, union or enum whose value ends on a later line was an error, which `ghoti fmt` also ran into

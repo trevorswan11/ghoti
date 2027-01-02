@@ -81,7 +81,7 @@ namespace {
     ghoti::arena arena;
     ast::AST     ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
-    return ast::formatter::settled(ast, source_code, opts.max_width, opts.indent_spaces);
+    return ast::formatter::formatted(ast, source_code, opts.max_width, opts.indent_spaces);
 }
 
 // The lines each top-level declaration covers, both ends included

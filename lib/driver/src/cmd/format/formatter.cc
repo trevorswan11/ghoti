@@ -149,9 +149,9 @@ auto formatter::process_target(std::string_view                           source
         return false;
     }
 
-    const auto settled{
-        ast::formatter::settled(ast, source_code, opts_.max_width, opts_.indent_spaces)};
-    std::string_view formatted_code{settled};
+    const auto rewritten{
+        ast::formatter::formatted(ast, source_code, opts_.max_width, opts_.indent_spaces)};
+    std::string_view formatted_code{rewritten};
 
     // Verify ASTs for each are valid before writing out the result. Unchanged text needs no check
     const bool is_different{source_code != formatted_code};

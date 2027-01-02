@@ -1767,6 +1767,18 @@ TEST_CASE("formatter keeps aligned fields, variants and members inside fmt off")
     round_trips(members);
 }
 
+TEST_CASE("formatter keeps the doc after a member that it breaks over lines") {
+    constexpr std::string_view source{
+        "const S = struct {\n"
+        "    const LONGEST: Duration = .{ .nanos = max_int(u64) }; /// The longest\n"
+        "};\n"};
+    for (const u16 width : {u16{60}, u16{40}, u16{24}}) {
+        const auto formatted{format_source(source, width)};
+        CHECK(formatted.contains("; /// The longest\n"));
+        helpers::stays_formatted(source, width);
+    }
+}
+
 TEST_CASE("formatter leaves a comment with the last of what shares its line") {
     CHECK(format_source("const  a = 1;const  b = 2; // end\n") ==
           "const a = 1;\nconst b = 2; // end\n");
@@ -2510,8 +2522,7 @@ TEST_CASE("A closure's capture clause stays on its return type's line") {
 };)");
 }
 
-TEST_CASE("A layout that takes a second pass settles without its output being parsed") {
-    // Each breaks a list on the first pass whose trailing comma then moves what is around it
+TEST_CASE("A list that breaks leaves what is around it as it is once its comma is read back") {
     const std::string_view body{GENERATE(
         as<std::string_view>{},
         "if (alignment <= malloc_alignment) return to_option(c_malloc(len));",
@@ -2524,10 +2535,91 @@ TEST_CASE("A layout that takes a second pass settles without its output being pa
     const auto             indent{GENERATE(as<u16>{}, 4, 2)};
     const auto             source{fmt::format("const run = fn(): void {{\n    {}\n}};\n", body)};
 
-    helpers::settles_alike(source, width, indent);
-    // What it settles to is left alone when formatted again
-    const auto settled{helpers::format_source(source, width, indent)};
-    CHECK(helpers::format_source(settled, width, indent) == settled);
+    helpers::stays_formatted(source, width, indent);
+}
+
+TEST_CASE("A line breaks where the rest of it fits, on the first pass") {
+    struct layout {
+        std::string_view statement;
+        std::string_view laid_out;
+    };
+    const auto [statement, laid_out]{GENERATE(values<layout>({
+        // The value after the `=` can't move to the next line whole, so the pattern breaks
+        {"let .ready(|out|) = task.future.poll_cancel(cx) else return;",
+         "    let .ready(\n"
+         "        |out|,\n"
+         "    ) = task.future.poll_cancel(\n"
+         "        cx,\n"
+         "    ) else return;\n"},
+        // Arguments ahead of a hugged literal stay on its line
+        {"_ = insert(hash_of(key), .{ .key = key, .value = 0 });",
+         "    _ = insert(hash_of(key), .{\n"
+         "        .key = key,\n"
+         "        .value = 0,\n"
+         "    });\n"},
+        // Breaking the condition wouldn't make the rest fit
+        {"if (i % 16 == 0) std.thread.yield_to_the_others_now();",
+         "    if (i % 16 == 0) std.thread.yield_to_the_others_now();\n"},
+    }))};
+    const auto formatted{helpers::format_source(
+        fmt::format("const run = fn(): void {{\n    {}\n}};\n", statement), 40)};
+    CHECK(formatted == fmt::format("const run = fn(): void {{\n{}}};\n", laid_out));
+    helpers::stays_formatted(formatted, 40);
+}
+
+TEST_CASE("A lone type argument hugs its parentheses only when it can't be whole on a line") {
+    // Whole on a line of its own, in a call and in a type
+    constexpr std::string_view whole{"const a = f(\n"
+                                     "    struct { first: i32, second: i32 },\n"
+                                     ").another_call;\n"
+                                     "const b: Option(\n"
+                                     "    struct { first: i32, second: i32 }\n"
+                                     ") = a_value_of_it;\n"};
+    CHECK(format_source("const a = f(struct { first: i32, second: i32 }).another_call;\n"
+                        "const b: Option(struct { first: i32, second: i32 }) = a_value_of_it;\n",
+                        44) == whole);
+    helpers::stays_formatted(whole, 44);
+
+    constexpr std::string_view hugged{"const a = f(struct {\n"
+                                      "    first: i32,\n"
+                                      "    second: i32,\n"
+                                      "}).another_call;\n"
+                                      "const b: Option(struct {\n"
+                                      "    first: i32,\n"
+                                      "    second: i32,\n"
+                                      "}) = a_value_of_it;\n"};
+    CHECK(format_source("const a = f(struct { first: i32, second: i32 }).another_call;\n"
+                        "const b: Option(struct { first: i32, second: i32 }) = a_value_of_it;\n",
+                        34) == hugged);
+    helpers::stays_formatted(hugged, 34);
+}
+
+TEST_CASE("A list that a later one's break would let stay whole does") {
+    constexpr std::string_view source{
+        "pub const Number = interface : ops.Add(@This())(Output = @This()) + "
+        "ops.Sub(@This())(Output = @This()) + ops.Mul(@This())(Output = @This()) + "
+        "ops(!@implements(bool, Number) and !@implements([]u8, Number))(@This())(Output = "
+        "@This()) + std.cmp.PartialComparable + std.Copy {\n    const ZERO: @This();\n};\n"};
+    for (const u16 width : {u16{100}, u16{80}, u16{60}}) {
+        helpers::stays_formatted(source, width);
+    }
+}
+
+TEST_CASE("An arm's trailing comma doesn't decide how what holds it is laid out") {
+    constexpr std::string_view source{
+        "const a = [_]@TypeOf(@cfgValue([_]u64{ 0x078644FA00000000, 0xFFFFFFFD00000001 }, "
+        "ptr_bits == 9, => 10, _ => 20)){ 1 };\n"};
+    for (const u16 width : {u16{100}, u16{60}, u16{40}}) {
+        helpers::stays_formatted(source, width);
+    }
+}
+
+TEST_CASE("A long run of calls that hug is laid out in no time") {
+    std::string body;
+    for (usize i{0}; i < 60; ++i) { body += "if (a(b())) "; }
+    const auto source{
+        fmt::format("const f = fn(): void {{\n    {}{}(1);\n}};\n", body, std::string(300, 'g'))};
+    CHECK_FALSE(format_source(source, 300).empty());
 }
 
 TEST_CASE("A blank line between fields or variants is kept (#1456)") {
@@ -2658,21 +2750,19 @@ TEST_CASE("An attributed import or impl that breaks after its list gains no blan
                  "const A = 1;\n@[testing] impl Show for Long {}\nconst B = 2;\n")};
     const auto width{GENERATE(as<u16>{}, 100, 30, 20)};
 
-    helpers::settles_alike(source, width);
-    const auto settled{helpers::format_source(source, width)};
-    CHECK(helpers::format_source(settled, width) == settled);
-    CHECK_FALSE(settled.contains("\n\n@["));
+    helpers::stays_formatted(source, width);
+    CHECK_FALSE(helpers::format_source(source, width).contains("\n\n@["));
 }
 
 // Every std file at several widths: slow, for changes to the layout engine
-TEST_CASE("std settles without its output being parsed", "[.fmt-settle]") {
+TEST_CASE("Formatting std again changes nothing at any width", "[.fmt-settle]") {
     const auto std_dir{UNWRAP(mod::find_stdlib()).parent_path()};
     for (const auto& entry : std::filesystem::recursive_directory_iterator{std_dir.parent_path()}) {
         if (!entry.is_regular_file() || entry.path().extension() != ".gh") { continue; }
         const auto source{path_utils::read_file(entry.path())};
         INFO(entry.path().string());
         for (const u16 width : {u16{100}, u16{80}, u16{60}, u16{40}, u16{30}}) {
-            helpers::settles_alike(source, width);
+            helpers::stays_formatted(source, width);
         }
     }
 }
